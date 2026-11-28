@@ -755,7 +755,9 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
                               : String.fromCharCode(65 + j),
                         ),
                         selected: answers[i] == j,
-                        onSelected: (_) => setState(() => answers[i] = j),
+                        onSelected: variants.isNotEmpty
+                            ? null
+                            : (_) => setState(() => answers[i] = j),
                         labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                         avatar: answers[i] == j ? const Icon(Icons.check, size: 18) : null,
