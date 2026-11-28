@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -392,6 +393,14 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
   }
 
   Future<void> _generateVariants() async {
+    // A saved variant set is the source of truth. Never silently replace it
+    // with a newly randomized set when the user reopens this exam.
+    if (variants.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('النماذج محفوظة بالفعل. افتح «مفاتيح النماذج» لعرضها أو نسخها؛ لن ننشئ نماذج مختلفة.')),
+      );
+      return;
+    }
     final countController = TextEditingController(text: '30');
     final count = await showDialog<int>(
       context: context,
@@ -486,6 +495,18 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('تم نسخ جميع مفاتيح النماذج المحفوظة.')),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('نسخ المفاتيح'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('إغلاق'),
@@ -709,13 +730,15 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
                           DropdownMenuItem(value: 'mcq', child: Text('اختيار من متعدد')),
                           DropdownMenuItem(value: 'tf', child: Text('صح أو خطأ')),
                         ],
-                        onChanged: (v) => setState(() {
-                          questionTypes[i] = v!;
-                                            variants.clear();
-                          if (answers[i] != null && answers[i]! >= (v == 'tf' ? 2 : widget.exam.optionCount)) {
-                            answers[i] = null;
-                          }
-                        }),
+                        onChanged: variants.isNotEmpty
+                            ? null
+                            : (v) => setState(() {
+                                  questionTypes[i] = v!;
+                                  if (answers[i] != null &&
+                                      answers[i]! >= (v == 'tf' ? 2 : widget.exam.optionCount)) {
+                                    answers[i] = null;
+                                  }
+                                }),
                       ),
                     ),
                   ]),
