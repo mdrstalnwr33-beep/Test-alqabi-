@@ -196,6 +196,9 @@ void main() {
     expect(result.blankQuestions, [2, 1]);
     expect(result.ambiguousQuestions, isEmpty);
     expect(result.isAbsent, isTrue);
+    // No variants exist in this exam and the injected OCR reader returned
+    // an empty code; the scanner must still identify the original BASE key.
+    expect(result.variantCode, 'BASE');
   });
 
   test('still scans the original BASE sheet after variants have been generated', () async {
