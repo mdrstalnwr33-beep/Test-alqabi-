@@ -116,6 +116,38 @@ void main() {
     expect(detected[3].y, closeTo(969.5, 1));
   });
 
+  test('ignores printed outlines of empty bubbles and reads only filled centers', () async {
+    final exam = makeExam();
+    final image = blankSheet();
+    final outline = imglib.ColorRgb8(0, 0, 0);
+    for (var q = 0; q < exam.questionCount; q++) {
+      for (var option = 0; option < exam.optionsFor(q); option++) {
+        final p = OmrSheetService.positionFor(exam, q, option);
+        imglib.drawCircle(
+          image,
+          x: (p.x * 595).round(),
+          y: (p.y * 842).round(),
+          radius: 13,
+          color: outline,
+          thickness: 2,
+        );
+      }
+    }
+    // Mark only option D for MCQ and the first option for true/false.
+    shade(image, exam, 0, 3);
+    shade(image, exam, 1, 0);
+
+    final result = await scanner().scan(
+      imageBytes: imglib.encodePng(image),
+      corners: corners(),
+      exam: exam,
+    );
+
+    expect(result.answers, [3, 0]);
+    expect(result.ambiguousQuestions, isEmpty);
+    expect(result.blankQuestions, isEmpty);
+  });
+
   test('reads a black-pen mark and preserves a blank answer', () async {
     final exam = makeExam();
     final image = blankSheet();
