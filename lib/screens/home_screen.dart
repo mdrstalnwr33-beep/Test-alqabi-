@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -230,14 +231,74 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _deleteResult(ExamResult result) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف نتيجة الطالب'),
+        content: Text('هل تريد حذف نتيجة «${result.studentName}» من سجل النتائج؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => results.removeWhere((item) => item.id == result.id));
+    await store.saveResults(results);
+  }
+
+  Future<void> _clearAllResults() async {
+    if (results.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('مسح سجل النتائج بالكامل'),
+        content: Text('سيتم حذف جميع النتائج وعددها ${results.length} نهائياً من هذا الجهاز. لا يمكن التراجع عن هذه العملية. يُفضّل تصدير نسخة احتياطية أولاً.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('مسح جميع النتائج'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(results.clear);
+    await store.saveResults(results);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم مسح سجل النتائج. الاختبارات ومفاتيح الإجابة لم تتأثر.')),
+      );
+    }
+  }
+
   Widget _resultsPage() {
     if (results.isEmpty) return const Center(child: Text('لا توجد نتائج بعد. صحّح أول ورقة لتظهر النتائج هنا.'));
     return ListView(padding: const EdgeInsets.all(16), children: [
-      Row(children: [const Expanded(child: Text('سجل النتائج', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold))), IconButton(tooltip: 'تصدير PDF', onPressed: () async { final bytes = await reports.resultsPdf(results, 'All exams'); await Printing.sharePdf(bytes: bytes, filename: 'alqadi-results.pdf'); }, icon: const Icon(Icons.picture_as_pdf)), IconButton(tooltip: 'تصدير CSV لبرنامج Excel', onPressed: () async { final bytes = reports.resultsCsv(results); final dir = await getTemporaryDirectory(); final file = File('${dir.path}/alqadi-results.csv'); await file.writeAsBytes(bytes, flush: true); await Share.shareXFiles([XFile(file.path)], text: 'نتائج اختبارات القاضي الذكي'); }, icon: const Icon(Icons.table_view))]),
-      ...results.map((r) => Card(child: ListTile(leading: CircleAvatar(child: Text(r.isAbsent ? 'غائب' : r.percentage.toStringAsFixed(0))), title: Text(r.studentName), subtitle: Text((r.isAbsent ? 'غائب • ' : '') + (r.seatNumber.isEmpty ? '' : 'رقم الجلوس: ' + r.seatNumber + ' • ') + r.examTitle + ' • ' + (r.isAbsent ? 'لم يظلل أي فقرة' : r.correct.toString() + '/' + r.total.toString()) + ' • ' + r.scannedAt.toLocal().toString().substring(0, 16) + ' • النموذج: ' + (r.variantCode.isEmpty ? 'BASE' : r.variantCode)), trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        Text(r.isAbsent ? 'غائب' : r.incorrect.toString() + ' خطأ'),
-        IconButton(tooltip: 'مشاركة بطاقة النتيجة PDF', onPressed: () => _shareStudentCard(r), icon: const Icon(Icons.share_outlined)),
-      ]), onTap: () => _showResultDetails(r)))),
+      Row(children: [
+        const Expanded(child: Text('سجل النتائج', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold))),
+        IconButton(tooltip: 'مسح جميع النتائج', color: Colors.red, onPressed: _clearAllResults, icon: const Icon(Icons.delete_sweep_outlined)),
+        IconButton(tooltip: 'تصدير PDF', onPressed: () async { final bytes = await reports.resultsPdf(results, 'All exams'); await Printing.sharePdf(bytes: bytes, filename: 'alqadi-results.pdf'); }, icon: const Icon(Icons.picture_as_pdf)),
+        IconButton(tooltip: 'تصدير CSV لبرنامج Excel', onPressed: () async { final bytes = reports.resultsCsv(results); final dir = await getTemporaryDirectory(); final file = File('${dir.path}/alqadi-results.csv'); await file.writeAsBytes(bytes, flush: true); await Share.shareXFiles([XFile(file.path)], text: 'نتائج اختبارات القاضي الذكي'); }, icon: const Icon(Icons.table_view)),
+      ]),
+      ...results.map((r) => Card(child: ListTile(
+        leading: CircleAvatar(child: Text(r.isAbsent ? 'غائب' : r.percentage.toStringAsFixed(0))),
+        title: Text(r.studentName),
+        subtitle: Text((r.isAbsent ? 'غائب • ' : '') + (r.seatNumber.isEmpty ? '' : 'رقم الجلوس: ' + r.seatNumber + ' • ') + r.examTitle + ' • ' + (r.isAbsent ? 'لم يظلل أي فقرة' : r.correct.toString() + '/' + r.total.toString()) + ' • ' + r.scannedAt.toLocal().toString().substring(0, 16) + ' • النموذج: ' + (r.variantCode.isEmpty ? 'BASE' : r.variantCode)),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(r.isAbsent ? 'غائب' : r.incorrect.toString() + ' خطأ'),
+          IconButton(tooltip: 'مشاركة بطاقة النتيجة PDF', onPressed: () => _shareStudentCard(r), icon: const Icon(Icons.share_outlined)),
+          IconButton(tooltip: 'حذف هذه النتيجة', color: Colors.red, onPressed: () => _deleteResult(r), icon: const Icon(Icons.delete_outline)),
+        ]),
+        onTap: () => _showResultDetails(r),
+      ))),
     ]);
   }
   Widget _settingsPage() => ListView(padding: const EdgeInsets.all(18), children: [
@@ -332,6 +393,14 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
   }
 
   Future<void> _generateVariants() async {
+    // A saved variant set is the source of truth. Never silently replace it
+    // with a newly randomized set when the user reopens this exam.
+    if (variants.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('النماذج محفوظة بالفعل. افتح «مفاتيح النماذج» لعرضها أو نسخها؛ لن ننشئ نماذج مختلفة.')),
+      );
+      return;
+    }
     final countController = TextEditingController(text: '30');
     final count = await showDialog<int>(
       context: context,
@@ -426,6 +495,18 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('تم نسخ جميع مفاتيح النماذج المحفوظة.')),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('نسخ المفاتيح'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('إغلاق'),
@@ -609,7 +690,6 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
     body: Column(children: [
       Padding(padding: const EdgeInsets.all(12), child: Column(children: [
         Text([subject.text, grade.text, period.text].where((v) => v.trim().isNotEmpty).join(' • ') + ' • ' + widget.exam.questionCount.toString() + ' سؤال • اختيار: ' + questionTypes.where((t) => t == 'mcq').length.toString() + ' • صح/خطأ: ' + questionTypes.where((t) => t == 'tf').length.toString()),
-        const SizedBox(height: 6), const Text('هذا التطبيق يصمم أوراق الإجابة فقط: حدّد نوع كل فقرة ومفتاحها، ثم أنشئ النماذج ووزّع ورقة باسم كل طالب.', style: TextStyle(color: Colors.black54)),
         const SizedBox(height: 8), Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
           OutlinedButton.icon(onPressed: _showPdfPreview, icon: const Icon(Icons.preview), label: const Text('معاينة PDF')),
           OutlinedButton.icon(onPressed: _exportSheetPdf, icon: const Icon(Icons.download), label: const Text('تصدير PDF')),
@@ -628,9 +708,9 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
         child: ListView.builder(
           itemCount: answers.length,
           itemBuilder: (context, i) => Card(
-            margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -650,13 +730,15 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
                           DropdownMenuItem(value: 'mcq', child: Text('اختيار من متعدد')),
                           DropdownMenuItem(value: 'tf', child: Text('صح أو خطأ')),
                         ],
-                        onChanged: (v) => setState(() {
-                          questionTypes[i] = v!;
-                                            variants.clear();
-                          if (answers[i] != null && answers[i]! >= (v == 'tf' ? 2 : widget.exam.optionCount)) {
-                            answers[i] = null;
-                          }
-                        }),
+                        onChanged: variants.isNotEmpty
+                            ? null
+                            : (v) => setState(() {
+                                  questionTypes[i] = v!;
+                                  if (answers[i] != null &&
+                                      answers[i]! >= (v == 'tf' ? 2 : widget.exam.optionCount)) {
+                                    answers[i] = null;
+                                  }
+                                }),
                       ),
                     ),
                   ]),
@@ -673,8 +755,12 @@ class _ExamDetailScreenState extends State<_ExamDetailScreen> {
                               : String.fromCharCode(65 + j),
                         ),
                         selected: answers[i] == j,
-                        onSelected: (_) => setState(() => answers[i] = j),
-                        avatar: answers[i] == j ? const Icon(Icons.check, size: 16) : null,
+                        onSelected: variants.isNotEmpty
+                            ? null
+                            : (_) => setState(() => answers[i] = j),
+                        labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        avatar: answers[i] == j ? const Icon(Icons.check, size: 18) : null,
                       ),
                     ),
                   ),

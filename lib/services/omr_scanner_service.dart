@@ -139,13 +139,15 @@ class OmrScannerService {
     if (candidates.length < 4) {
       throw StateError('لم أتمكن من اكتشاف المربعات السوداء الأربعة. صوّر الورقة كاملة بإضاءة جيدة ومن دون قص الأطراف.');
     }
-    // The generated sheet uses four fixed markers close to the physical
-    // page corners. These normalized coordinates match the PDF marker centers.
+    // The camera photo includes background around the paper, so marker
+    // centers are NOT at fixed A4-relative coordinates in the full image.
+    // Match the four small square markers by their corner zones instead.
+    // A typical handheld framing places them roughly 8%-25% from each edge.
     final targets = <ScanPoint>[
-      ScanPoint(w * 22 / 595, h * 24 / 842),
-      ScanPoint(w * 573 / 595, h * 24 / 842),
-      ScanPoint(w * 573 / 595, h * 803 / 842),
-      ScanPoint(w * 22 / 595, h * 803 / 842),
+      ScanPoint(w * 0.15, h * 0.15),
+      ScanPoint(w * 0.85, h * 0.15),
+      ScanPoint(w * 0.85, h * 0.85),
+      ScanPoint(w * 0.15, h * 0.85),
     ];
     final selected = <ScanPoint>[];
     final used = <int>{};
@@ -157,17 +159,17 @@ class OmrScannerService {
         // Keep each marker in its own page-corner zone so a dark bubble,
         // logo detail, or text cannot be mistaken for a missing corner.
         final inExpectedCorner = switch (selected.length) {
-          0 => p.x < w * 0.25 && p.y < h * 0.22,
-          1 => p.x > w * 0.75 && p.y < h * 0.22,
-          2 => p.x > w * 0.75 && p.y > h * 0.78,
-          _ => p.x < w * 0.25 && p.y > h * 0.78,
+          0 => p.x < w * 0.32 && p.y < h * 0.32,
+          1 => p.x > w * 0.68 && p.y < h * 0.32,
+          2 => p.x > w * 0.68 && p.y > h * 0.68,
+          _ => p.x < w * 0.32 && p.y > h * 0.68,
         };
         if (!inExpectedCorner) continue;
         final dx = (p.x - target.x) / w, dy = (p.y - target.y) / h;
         final score = dx * dx + dy * dy;
         if (score < bestScore) { bestScore = score; best = i; }
       }
-      if (best < 0 || bestScore > 0.035) {
+      if (best < 0 || bestScore > 0.16) {
         throw StateError('تعذر تحديد أحد مربعات المعايرة. تأكد من ظهور الورقة كاملة داخل الصورة.');
       }
       used.add(best);
@@ -349,31 +351,20 @@ class OmrScannerService {
     }
 
     try {
-      // Read the dedicated full-width row first. It is separate from the
-      // metadata header, so the OCR crop does not include school/exam text.
-      final rawNameCandidates = [
-        await recognize(
-          top: 365,
-          fileName: 'student_name_dedicated',
-          language: 'ara+eng',
-          isName: true,
-          left: 120,
-          width: 950,
-          height: 58,
-        ),
-        // Keep compatibility with sheets printed before the dedicated row.
-        await recognize(
-          top: 300,
-          fileName: 'student_name_legacy',
-          language: 'ara+eng',
-          isName: true,
-        ),
-      ];
-      final nameCandidates = rawNameCandidates
-          .map(cleanStudentName)
-          .where(isLikelyStudentName)
-          .toList();
-      final name = nameCandidates.isEmpty ? '' : nameCandidates.first;
+      // Read the current, full-width red student-name band only.
+      // Do not fall back to the old header location: it can contain unrelated
+      // printed metadata and caused names to be truncated or mixed with labels.
+      final rawName = await recognize(
+        top: 350,
+        fileName: 'student_name_current_band',
+        language: 'ara+eng',
+        isName: true,
+        left: 65,
+        width: 1060,
+        height: 90,
+      );
+      final cleanedName = cleanStudentName(rawName);
+      final name = isLikelyStudentName(cleanedName) ? cleanedName : '';
 
       final rawSeat = await recognize(
         top: 334, fileName: 'seat_number', language: 'ara+eng', isName: false,
