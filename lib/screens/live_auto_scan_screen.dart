@@ -60,9 +60,9 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _lastCorners = corners;
       if (mounted) setState(() {
         _cornersFound = true;
-        _message = _stableFrames >= 4 ? 'ثبتت المربعات الأربع — جارٍ الالتقاط وقراءة الإجابات' : 'تم التعرف على الزوايا؛ ثبّت الورقة قليلاً';
+        _message = _stableFrames >= 2 ? 'تم التعرف على الورقة — جارٍ الالتقاط' : 'تم التعرف على الزوايا؛ يمكنك الضغط على التقاط الآن';
       });
-      if (_stableFrames >= 4) await _captureAndAnalyze();
+      if (_stableFrames >= 2) await _captureAndAnalyze();
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
       if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة حتى تظهر المربعات الأربع'; });
@@ -115,6 +115,13 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     }
   }
 
+  /// Corner detection is only a guide and must not prevent a manual photo in
+  /// difficult lighting or when the phone preview is rotated differently.
+  Future<void> _captureNow() async {
+    if (_capturing || _controller == null) return;
+    await _captureAndAnalyze();
+  }
+
   List<_BubbleMark> _marks(OmrReadout r) {
     final matches = widget.exam.variants.where((x) => x.code == r.variantCode).toList();
     final v = matches.isEmpty ? null : matches.first;
@@ -163,9 +170,20 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
           : Stack(fit: StackFit.expand, children: [
               CameraPreview(c),
               IgnorePointer(child: Container(margin: const EdgeInsets.all(22), decoration: BoxDecoration(border: Border.all(color: _cornersFound ? Colors.greenAccent : Colors.white, width: 4), borderRadius: BorderRadius.circular(18)))),
-              Positioned(left: 18, right: 18, bottom: 28, child: Container(
+              Positioned(left: 18, right: 18, bottom: 24, child: Container(
                 padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.black.withOpacity(.72), borderRadius: BorderRadius.circular(14)),
-                child: Text(_message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 16)),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 16)),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _capturing ? null : _captureNow,
+                      icon: const Icon(Icons.camera_alt),
+                      label: const Text('التقاط الصورة الآن'),
+                    ),
+                  ),
+                ]),
               )),
             ]),
     );
