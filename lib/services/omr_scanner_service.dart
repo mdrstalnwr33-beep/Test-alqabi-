@@ -210,6 +210,11 @@ class OmrScannerService {
       variantCode = variant.code;
     } else if (variantCode.isNotEmpty) {
       throw StateError('كود الورقة لا يطابق الاختبار المحدد.');
+    } else {
+      // Exams without shuffled variants use the original BASE answer key.
+      // If OCR misses the printed BASE label, normalize it here so the
+      // result-saving stage never attempts to look up an empty variant code.
+      variantCode = 'BASE';
     }
     final layoutExam = variant == null ? exam : Exam(
       id: exam.id, title: exam.title, subject: exam.subject,
