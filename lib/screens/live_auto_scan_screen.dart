@@ -233,7 +233,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         ],
       )),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5), child: Text(
-        'الطالب: \${r.studentName.isEmpty ? "غير مقروء" : r.studentName}  |  النموذج: \${r.variantCode}\\nالصحيح: $correct من \${widget.exam.questionCount}  |  الفارغ: \${r.blankQuestions.length}  |  المكرر: \${r.ambiguousQuestions.length}',
+        'الطالب: ${r.studentName.isEmpty ? "غير مقروء" : r.studentName}  |  النموذج: ${r.variantCode}\\nالصحيح: $correct من ${widget.exam.questionCount}  |  الفارغ: ${r.blankQuestions.length}  |  المكرر: ${r.ambiguousQuestions.length}',
         textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
       Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 12), child: Row(children: [
         Expanded(child: OutlinedButton.icon(onPressed: _retry, icon: const Icon(Icons.refresh), label: const Text('إعادة التصوير'))),
