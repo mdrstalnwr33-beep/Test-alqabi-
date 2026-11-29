@@ -123,13 +123,15 @@ void main() {
     for (var q = 0; q < exam.questionCount; q++) {
       for (var option = 0; option < exam.optionsFor(q); option++) {
         final p = OmrSheetService.positionFor(exam, q, option);
-        imglib.drawCircle(
+        final cx = (p.x * 595).round();
+        final cy = (p.y * 842).round();
+        imglib.fillCircle(image, x: cx, y: cy, radius: 13, color: outline);
+        imglib.fillCircle(
           image,
-          x: (p.x * 595).round(),
-          y: (p.y * 842).round(),
-          radius: 13,
-          color: outline,
-          thickness: 2,
+          x: cx,
+          y: cy,
+          radius: 11,
+          color: imglib.ColorRgb8(255, 255, 255),
         );
       }
     }
