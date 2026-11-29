@@ -162,7 +162,24 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
           ? Center(child: Text(_message, textAlign: TextAlign.center))
           : Stack(fit: StackFit.expand, children: [
               CameraPreview(c),
-              IgnorePointer(child: Container(margin: const EdgeInsets.all(22), decoration: BoxDecoration(border: Border.all(color: _cornersFound ? Colors.greenAccent : Colors.white, width: 4), borderRadius: BorderRadius.circular(18)))),
+              IgnorePointer(child: Stack(children: [
+                Positioned.fill(child: Container(margin: const EdgeInsets.all(22), decoration: BoxDecoration(
+                  border: Border.all(color: _cornersFound ? Colors.greenAccent : Colors.white70, width: 2),
+                  borderRadius: BorderRadius.circular(18),
+                ))),
+                for (final position in const [Alignment.topLeft, Alignment.topRight, Alignment.bottomRight, Alignment.bottomLeft])
+                  Align(alignment: position, child: Container(
+                    margin: const EdgeInsets.all(22), width: 58, height: 58,
+                    decoration: BoxDecoration(
+                      border: Border.all(color: _cornersFound ? Colors.greenAccent : Colors.blueAccent, width: 3),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Center(child: Container(width: 9, height: 9, decoration: BoxDecoration(
+                      color: _cornersFound ? Colors.greenAccent : Colors.blueAccent,
+                      border: Border.all(color: Colors.white, width: 1),
+                    ))),
+                  )),
+              ])),
               Positioned(left: 18, right: 18, bottom: 28, child: Container(
                 padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.black.withOpacity(.72), borderRadius: BorderRadius.circular(14)),
                 child: Text(_message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 16)),
@@ -170,6 +187,18 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
             ]),
     );
   }
+
+  Widget _legendDot(Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(width: 12, height: 12, decoration: BoxDecoration(
+        shape: BoxShape.circle, color: color.withOpacity(.25),
+        border: Border.all(color: color, width: 2),
+      )),
+      const SizedBox(width: 5),
+      Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+    ],
+  );
 
   Widget _resultView(OmrReadout r) {
     final correct = List<int>.generate(r.displayedMarkedOptions.length, (q) => q)
@@ -181,6 +210,14 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
           CustomPaint(painter: _BubbleMarkPainter(_marks(r))),
         ]),
       ))),
+      Padding(padding: const EdgeInsets.fromLTRB(8, 5, 8, 2), child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _legendDot(Colors.green, 'إجابة صحيحة'),
+          const SizedBox(width: 14),
+          _legendDot(Colors.red, 'إجابة خاطئة أو مزدوجة'),
+        ],
+      )),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5), child: Text(
         'الطالب: \${r.studentName.isEmpty ? "غير مقروء" : r.studentName}  |  النموذج: \${r.variantCode}\\nالصحيح: $correct من \${widget.exam.questionCount}  |  الفارغ: \${r.blankQuestions.length}  |  المكرر: \${r.ambiguousQuestions.length}',
         textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -203,11 +240,11 @@ class _BubbleMarkPainter extends CustomPainter {
   final List<_BubbleMark> marks;
   @override
   void paint(Canvas canvas, Size size) {
-    final radius = 8.5 * size.width / OmrSheetService.pageWidth;
+    final radius = 10.5 * size.width / OmrSheetService.pageWidth;
     for (final m in marks) {
       final center = Offset(m.x * size.width, m.y * size.height);
-      canvas.drawCircle(center, radius, Paint()..color = m.color.withOpacity(.28));
-      canvas.drawCircle(center, radius, Paint()..color = m.color..style = PaintingStyle.stroke..strokeWidth = 3);
+      canvas.drawCircle(center, radius, Paint()..color = m.color.withOpacity(.38));
+      canvas.drawCircle(center, radius, Paint()..color = m.color..style = PaintingStyle.stroke..strokeWidth = 3.5);
     }
   }
   @override
