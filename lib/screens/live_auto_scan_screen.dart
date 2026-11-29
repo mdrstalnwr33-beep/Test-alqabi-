@@ -24,6 +24,7 @@ class LiveAutoScanScreen extends StatefulWidget {
 class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   final OmrScannerService _scanner = OmrScannerService();
   CameraController? _controller;
+  Timer? _autoCaptureTimer;
   bool _starting = true, _capturing = false, _frameBusy = false, _cornersFound = false;
   int _stableFrames = 0, _frameNumber = 0;
   List<ScanPoint> _lastCorners = const [];
@@ -39,12 +40,15 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       final cameras = await availableCameras();
       if (cameras.isEmpty) throw StateError('لا توجد كاميرا متاحة.');
       final camera = cameras.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cameras.first);
-      final controller = CameraController(camera, ResolutionPreset.medium, enableAudio: false, imageFormatGroup: ImageFormatGroup.yuv420);
+      final controller = CameraController(camera, ResolutionPreset.high, enableAudio: false, imageFormatGroup: ImageFormatGroup.yuv420);
       await controller.initialize();
       if (!mounted) { await controller.dispose(); return; }
       _controller = controller;
       await controller.startImageStream(_analyzeFrame);
-      if (mounted) setState(() => _starting = false);
+      if (mounted) {
+        setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
+        _scheduleAutomaticCapture(const Duration(milliseconds: 1200));
+      }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
     }
@@ -62,14 +66,17 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         _cornersFound = true;
         _message = 'تم التعرف على الورقة — جارٍ الالتقاط تلقائياً';
       });
-      // Do not make the teacher hold the phone through several identical
-      // frames. A valid four-corner detection is enough; the final full photo
-      // is still validated by scan() and a failed attempt resumes the stream.
-      if (_stableFrames >= 1) await _captureAndAnalyze();
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
       if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة حتى تظهر المربعات الأربع'; });
     } finally { _frameBusy = false; }
+  }
+
+  void _scheduleAutomaticCapture(Duration delay) {
+    _autoCaptureTimer?.cancel();
+    _autoCaptureTimer = Timer(delay, () {
+      if (mounted && !_capturing && _readout == null) _captureAndAnalyze();
+    });
   }
 
   Uint8List _grayFrameAsJpeg(CameraImage frame) {
@@ -115,6 +122,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       setState(() { _message = 'تعذرت قراءة الورقة: $e'; _capturing = false; });
       final controller = _controller;
       if (controller != null && controller.value.isInitialized && !controller.value.isStreamingImages) await controller.startImageStream(_analyzeFrame);
+      _scheduleAutomaticCapture(const Duration(milliseconds: 700));
     }
   }
 
@@ -140,13 +148,16 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _retry() async {
+    _autoCaptureTimer?.cancel();
     setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
     final c = _controller;
     if (c != null && c.value.isInitialized && !c.value.isStreamingImages) await c.startImageStream(_analyzeFrame);
+    _scheduleAutomaticCapture(const Duration(milliseconds: 700));
   }
 
   @override
   void dispose() {
+    _autoCaptureTimer?.cancel();
     final c = _controller;
     if (c != null) {
       if (c.value.isStreamingImages) { c.stopImageStream().whenComplete(c.dispose); } else { c.dispose(); }
