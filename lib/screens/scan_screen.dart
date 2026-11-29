@@ -36,6 +36,10 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> openLiveAutoScan() async {
     final exam = selectedExam;
     if (exam == null) return;
+    if (!exam.hasAnswerKey) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أكمل مفتاح الإجابة أولاً من صفحة الاختبار.')));
+      return;
+    }
     final capture = await Navigator.push<LiveScanCapture>(
       context,
       MaterialPageRoute(builder: (_) => LiveAutoScanScreen(exam: exam)),
@@ -142,7 +146,7 @@ class _ScanScreenState extends State<ScanScreen> {
     ),
     const SizedBox(height: 12),
     Row(children: [
-      Expanded(child: OutlinedButton.icon(onPressed: () => choose(ImageSource.camera), icon: const Icon(Icons.camera_alt), label: const Text('الكاميرا'))),
+      Expanded(child: OutlinedButton.icon(onPressed: busy || selectedExam == null ? null : openLiveAutoScan, icon: const Icon(Icons.document_scanner), label: const Text('تصوير تلقائي'))),
       const SizedBox(width: 8),
       Expanded(child: OutlinedButton.icon(onPressed: () => choose(ImageSource.gallery), icon: const Icon(Icons.photo_library), label: const Text('المعرض'))),
     ]),
