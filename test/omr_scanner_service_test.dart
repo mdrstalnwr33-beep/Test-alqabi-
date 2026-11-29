@@ -93,6 +93,29 @@ void main() {
     expect(detected[3].y, closeTo(803, 1));
   });
 
+  test('detects corner markers when the paper has background margins in camera photo', () async {
+    final image = imglib.Image(width: 800, height: 1100);
+    imglib.fill(image, color: imglib.ColorRgb8(180, 180, 180));
+    final black = imglib.ColorRgb8(0, 0, 0);
+    // The page is smaller than the camera frame; marker centers are no
+    // longer at the fixed A4 coordinates relative to the whole photograph.
+    imglib.fillRect(image, x1: 103, y1: 123, x2: 116, y2: 136, color: black);
+    imglib.fillRect(image, x1: 683, y1: 123, x2: 696, y2: 136, color: black);
+    imglib.fillRect(image, x1: 683, y1: 963, x2: 696, y2: 976, color: black);
+    imglib.fillRect(image, x1: 103, y1: 963, x2: 116, y2: 976, color: black);
+
+    final detected = await OmrScannerService().detectCorners(imglib.encodePng(image));
+    expect(detected, hasLength(4));
+    expect(detected[0].x, closeTo(109.5, 1));
+    expect(detected[0].y, closeTo(129.5, 1));
+    expect(detected[1].x, closeTo(689.5, 1));
+    expect(detected[1].y, closeTo(129.5, 1));
+    expect(detected[2].x, closeTo(689.5, 1));
+    expect(detected[2].y, closeTo(969.5, 1));
+    expect(detected[3].x, closeTo(109.5, 1));
+    expect(detected[3].y, closeTo(969.5, 1));
+  });
+
   test('reads a black-pen mark and preserves a blank answer', () async {
     final exam = makeExam();
     final image = blankSheet();
