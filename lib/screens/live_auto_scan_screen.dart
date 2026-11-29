@@ -159,7 +159,8 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       if (selected.isEmpty) {
         // An unanswered question is still an incorrect response: mark the
         // expected bubble red so blank answers are visible on the reviewed sheet.
-        if (key != null) {
+        if (key != null && key >= 0 && q < r.variantAnswerKey.length &&
+            key < layout.optionsFor(q)) {
           final p = OmrSheetService.positionFor(layout, q, key);
           result.add(_BubbleMark(p.x, p.y, Colors.red));
         }
