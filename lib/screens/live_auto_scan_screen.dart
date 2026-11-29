@@ -25,7 +25,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   final OmrScannerService _scanner = OmrScannerService();
   CameraController? _controller;
   Timer? _autoCaptureTimer;
-  bool _starting = true, _capturing = false, _frameBusy = false, _cornersFound = false;
+  bool _starting = true, _capturing = false, _frameBusy = false, _cornersFound = false, _flashEnabled = false;
   int _stableFrames = 0, _frameNumber = 0;
   List<ScanPoint> _lastCorners = const [];
   String _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة';
@@ -51,6 +51,23 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
+    }
+  }
+
+  Future<void> _toggleFlash() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized || _capturing) return;
+    final enable = !_flashEnabled;
+    try {
+      await controller.setFlashMode(enable ? FlashMode.torch : FlashMode.off);
+      if (mounted) setState(() => _flashEnabled = enable);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _flashEnabled = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('فلاش الهاتف غير متاح أو تعذر تشغيله على هذه الكاميرا.')),
+        );
+      }
     }
   }
 
@@ -139,9 +156,18 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     for (var q = 0; q < r.displayedMarkedOptions.length; q++) {
       final selected = r.displayedMarkedOptions[q];
       final key = q < r.variantAnswerKey.length ? r.variantAnswerKey[q] : null;
-      for (final option in selected) {
-        final p = OmrSheetService.positionFor(layout, q, option);
-        result.add(_BubbleMark(p.x, p.y, selected.length == 1 && option == key ? Colors.green : Colors.red));
+      if (selected.isEmpty) {
+        // An unanswered question is still an incorrect response: mark the
+        // expected bubble red so blank answers are visible on the reviewed sheet.
+        if (key != null) {
+          final p = OmrSheetService.positionFor(layout, q, key);
+          result.add(_BubbleMark(p.x, p.y, Colors.red));
+        }
+      } else {
+        for (final option in selected) {
+          final p = OmrSheetService.positionFor(layout, q, option);
+          result.add(_BubbleMark(p.x, p.y, selected.length == 1 && option == key ? Colors.green : Colors.red));
+        }
       }
     }
     return result;
@@ -169,7 +195,16 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   Widget build(BuildContext context) {
     final c = _controller, r = _readout;
     return Scaffold(
-      appBar: AppBar(title: const Text('المسح والتصحيح المباشر')),
+      appBar: AppBar(
+        title: const Text('المسح والتصحيح المباشر'),
+        actions: [
+          IconButton(
+            tooltip: _flashEnabled ? 'إيقاف الفلاش' : 'تشغيل الفلاش',
+            onPressed: _starting || r != null ? null : _toggleFlash,
+            icon: Icon(_flashEnabled ? Icons.flash_on : Icons.flash_off),
+          ),
+        ],
+      ),
       body: _starting ? const Center(child: CircularProgressIndicator())
         : r != null ? _resultView(r)
         : c == null || !c.value.isInitialized
@@ -217,7 +252,10 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   Widget _resultView(OmrReadout r) {
     final correct = List<int>.generate(r.displayedMarkedOptions.length, (q) => q)
       .where((q) => r.displayedMarkedOptions[q].length == 1 && q < r.variantAnswerKey.length && r.displayedMarkedOptions[q].first == r.variantAnswerKey[q]).length;
-    return Column(children: [
+    return SafeArea(
+      top: false,
+      bottom: true,
+      child: Column(children: [
       Expanded(child: Center(child: AspectRatio(aspectRatio: OmrSheetService.pageWidth / OmrSheetService.pageHeight,
         child: Stack(fit: StackFit.expand, children: [
           Image.memory(r.warpedImageBytes!, fit: BoxFit.fill),
@@ -240,7 +278,8 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         const SizedBox(width: 10),
         Expanded(child: FilledButton.icon(onPressed: () => Navigator.of(context).pop<LiveScanCapture>(LiveScanCapture(photo: _photo!, readout: r)), icon: const Icon(Icons.check), label: const Text('حفظ النتيجة'))),
       ])),
-    ]);
+    ]),
+    );
   }
 }
 
