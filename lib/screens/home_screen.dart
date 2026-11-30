@@ -281,26 +281,93 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _resultsPage() {
     if (results.isEmpty) return const Center(child: Text('لا توجد نتائج بعد. صحّح أول ورقة لتظهر النتائج هنا.'));
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
       Row(children: [
         const Expanded(child: Text('سجل النتائج', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold))),
         IconButton(tooltip: 'مسح جميع النتائج', color: Colors.red, onPressed: _clearAllResults, icon: const Icon(Icons.delete_sweep_outlined)),
         IconButton(tooltip: 'تصدير PDF', onPressed: () async { final bytes = await reports.resultsPdf(results, 'All exams'); await Printing.sharePdf(bytes: bytes, filename: 'alqadi-results.pdf'); }, icon: const Icon(Icons.picture_as_pdf)),
         IconButton(tooltip: 'تصدير CSV لبرنامج Excel', onPressed: () async { final bytes = reports.resultsCsv(results); final dir = await getTemporaryDirectory(); final file = File('${dir.path}/alqadi-results.csv'); await file.writeAsBytes(bytes, flush: true); await Share.shareXFiles([XFile(file.path)], text: 'نتائج اختبارات القاضي الذكي'); }, icon: const Icon(Icons.table_view)),
       ]),
-      ...results.map((r) => Card(child: ListTile(
-        leading: CircleAvatar(child: Text(r.isAbsent ? 'غائب' : r.percentage.toStringAsFixed(0))),
-        title: Text(r.studentName),
-        subtitle: Text((r.isAbsent ? 'غائب • ' : '') + (r.seatNumber.isEmpty ? '' : 'رقم الجلوس: ' + r.seatNumber + ' • ') + r.examTitle + ' • ' + (r.isAbsent ? 'لم يظلل أي فقرة' : r.correct.toString() + '/' + r.total.toString()) + ' • ' + r.scannedAt.toLocal().toString().substring(0, 16) + ' • النموذج: ' + (r.variantCode.isEmpty ? 'BASE' : r.variantCode)),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(r.isAbsent ? 'غائب' : r.incorrect.toString() + ' خطأ'),
-          IconButton(tooltip: 'مشاركة بطاقة النتيجة PDF', onPressed: () => _shareStudentCard(r), icon: const Icon(Icons.share_outlined)),
-          IconButton(tooltip: 'حذف هذه النتيجة', color: Colors.red, onPressed: () => _deleteResult(r), icon: const Icon(Icons.delete_outline)),
-        ]),
-        onTap: () => _showResultDetails(r),
-      ))),
+      const SizedBox(height: 8),
+      ...results.map((r) => Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _showResultDetails(r),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  CircleAvatar(
+                    radius: 25,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: Text(r.isAbsent ? 'غائب' : r.percentage.toStringAsFixed(0),
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(r.studentName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text(r.examTitle, softWrap: true,
+                        style: const TextStyle(color: Colors.black87)),
+                    ],
+                  )),
+                  const SizedBox(width: 8),
+                  Text(r.isAbsent ? 'غائب' : '${r.correct}/${r.total}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                ]),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  children: [
+                    if (r.seatNumber.isNotEmpty) _resultInfo(Icons.badge_outlined, 'رقم الجلوس: ${r.seatNumber}'),
+                    _resultInfo(Icons.confirmation_number_outlined, 'النموذج: ${r.variantCode.isEmpty ? 'BASE' : r.variantCode}'),
+                    _resultInfo(Icons.calendar_today_outlined, r.scannedAt.toLocal().toString().substring(0, 16)),
+                    if (!r.isAbsent) _resultInfo(Icons.close, '${r.incorrect} خطأ'),
+                    if (r.unanswered > 0) _resultInfo(Icons.radio_button_unchecked, '${r.unanswered} فارغ'),
+                  ],
+                ),
+                const Divider(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _showResultDetails(r),
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: const Text('التفاصيل'),
+                    ),
+                    IconButton(tooltip: 'مشاركة بطاقة النتيجة PDF', onPressed: () => _shareStudentCard(r), icon: const Icon(Icons.share_outlined)),
+                    IconButton(tooltip: 'حذف هذه النتيجة', color: Colors.red, onPressed: () => _deleteResult(r), icon: const Icon(Icons.delete_outline)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      )),
     ]);
   }
+
+  Widget _resultInfo(IconData icon, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 15, color: Colors.black54),
+      const SizedBox(width: 4),
+      Text(label, style: const TextStyle(fontSize: 12, color: Colors.black87)),
+    ],
+  );
+
   Widget _settingsPage() => ListView(padding: const EdgeInsets.all(18), children: [
     const ListTile(leading: Icon(Icons.phone_android), title: Text('المعالجة على الجهاز'), subtitle: Text('التصوير والتحليل والحفظ المحلي لا تحتاج إلى حساب فوترة أو اتصال دائم بالإنترنت.')),
     Card(child: Column(children: [
