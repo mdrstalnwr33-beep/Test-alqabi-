@@ -99,15 +99,33 @@ class _ScanScreenState extends State<ScanScreen> {
       final isAbsent = reviewed.every((answer) => answer == null) &&
           readout.ambiguousQuestions.isEmpty;
       final savedCorrectAnswers = List<int?>.filled(exam.questionCount, null);
-      if (readout.variantCode == 'BASE') {
-        for (var q = 0; q < exam.questionCount; q++) { savedCorrectAnswers[q] = exam.answerKey[q]; }
+      if (readout.variantCode == 'BASE' ||
+          (readout.variantCode.isEmpty && exam.variants.isEmpty)) {
+        for (var q = 0; q < exam.questionCount; q++) {
+          savedCorrectAnswers[q] = exam.answerKey[q];
+        }
       } else {
-        final savedVariant = exam.variants.firstWhere((v) => v.code == readout.variantCode);
+        final matchingVariants = exam.variants
+            .where((v) => v.code == readout.variantCode)
+            .toList();
+        if (matchingVariants.isEmpty) {
+          throw StateError(
+            'كود النموذج ${readout.variantCode} غير موجود في مفاتيح هذا الاختبار؛ لم تُحفظ النتيجة لتجنب تصحيح خاطئ.',
+          );
+        }
+        final savedVariant = matchingVariants.first;
         for (var displayedQ = 0; displayedQ < savedVariant.questionOrder.length; displayedQ++) {
           final originalQ = savedVariant.questionOrder[displayedQ];
-          final displayedCorrect = readout.variantAnswerKey[displayedQ];
-          if (displayedCorrect != null && displayedCorrect >= 0 && displayedCorrect < savedVariant.optionOrder[originalQ].length) {
-            savedCorrectAnswers[originalQ] = savedVariant.optionOrder[originalQ][displayedCorrect];
+          final displayedCorrect = displayedQ < readout.variantAnswerKey.length
+              ? readout.variantAnswerKey[displayedQ]
+              : null;
+          if (displayedCorrect != null &&
+              originalQ >= 0 &&
+              originalQ < savedVariant.optionOrder.length &&
+              displayedCorrect >= 0 &&
+              displayedCorrect < savedVariant.optionOrder[originalQ].length) {
+            savedCorrectAnswers[originalQ] =
+                savedVariant.optionOrder[originalQ][displayedCorrect];
           }
         }
       }

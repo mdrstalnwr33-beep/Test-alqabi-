@@ -116,6 +116,40 @@ void main() {
     expect(detected[3].y, closeTo(969.5, 1));
   });
 
+  test('ignores printed outlines of empty bubbles and reads only filled centers', () async {
+    final exam = makeExam();
+    final image = blankSheet();
+    final outline = imglib.ColorRgb8(0, 0, 0);
+    for (var q = 0; q < exam.questionCount; q++) {
+      for (var option = 0; option < exam.optionsFor(q); option++) {
+        final p = OmrSheetService.positionFor(exam, q, option);
+        final cx = (p.x * 595).round();
+        final cy = (p.y * 842).round();
+        imglib.fillCircle(image, x: cx, y: cy, radius: 13, color: outline);
+        imglib.fillCircle(
+          image,
+          x: cx,
+          y: cy,
+          radius: 11,
+          color: imglib.ColorRgb8(255, 255, 255),
+        );
+      }
+    }
+    // Mark only option D for MCQ and the first option for true/false.
+    shade(image, exam, 0, 3);
+    shade(image, exam, 1, 0);
+
+    final result = await scanner().scan(
+      imageBytes: imglib.encodePng(image),
+      corners: corners(),
+      exam: exam,
+    );
+
+    expect(result.answers, [3, 0]);
+    expect(result.ambiguousQuestions, isEmpty);
+    expect(result.blankQuestions, isEmpty);
+  });
+
   test('reads a black-pen mark and preserves a blank answer', () async {
     final exam = makeExam();
     final image = blankSheet();
@@ -162,6 +196,9 @@ void main() {
     expect(result.blankQuestions, [2, 1]);
     expect(result.ambiguousQuestions, isEmpty);
     expect(result.isAbsent, isTrue);
+    // No variants exist in this exam and the injected OCR reader returned
+    // an empty code; the scanner must still identify the original BASE key.
+    expect(result.variantCode, 'BASE');
   });
 
   test('still scans the original BASE sheet after variants have been generated', () async {

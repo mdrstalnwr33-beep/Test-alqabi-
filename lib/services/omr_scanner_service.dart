@@ -210,6 +210,11 @@ class OmrScannerService {
       variantCode = variant.code;
     } else if (variantCode.isNotEmpty) {
       throw StateError('كود الورقة لا يطابق الاختبار المحدد.');
+    } else {
+      // Exams without shuffled variants use the original BASE answer key.
+      // If OCR misses the printed BASE label, normalize it here so the
+      // result-saving stage never attempts to look up an empty variant code.
+      variantCode = 'BASE';
     }
     final layoutExam = variant == null ? exam : Exam(
       id: exam.id, title: exam.title, subject: exam.subject,
@@ -502,28 +507,20 @@ class OmrScannerService {
   }
 
   double _darkRatio(Uint8List gray, int width, int height, int cx, int cy) {
-    // Search a small neighborhood for the filled center of the bubble.
-    // The center disc excludes the printed outer ring of an empty bubble.
+    // Read only the center of the bubble. Searching around the center can
+    // overlap the printed outline of a neighboring/empty bubble and falsely
+    // classify every option as shaded (especially on camera photos).
     const radius = 5;
-    var bestRatio = 0.0;
-    for (var oy = -8; oy <= 8; oy += 2) {
-      for (var ox = -8; ox <= 8; ox += 2) {
-        var dark = 0, total = 0;
-        for (var y = -radius; y <= radius; y++) {
-          for (var x = -radius; x <= radius; x++) {
-            if (x * x + y * y > radius * radius) continue;
-            final pxX = cx + ox + x, pxY = cy + oy + y;
-            if (pxX < 0 || pxY < 0 || pxX >= width || pxY >= height) continue;
-            if (gray[pxY * width + pxX] < 185) dark++;
-            total++;
-          }
-        }
-        if (total > 0) {
-          final ratio = dark / total;
-          if (ratio > bestRatio) bestRatio = ratio;
-        }
+    var dark = 0, total = 0;
+    for (var y = -radius; y <= radius; y++) {
+      for (var x = -radius; x <= radius; x++) {
+        if (x * x + y * y > radius * radius) continue;
+        final pxX = cx + x, pxY = cy + y;
+        if (pxX < 0 || pxY < 0 || pxX >= width || pxY >= height) continue;
+        if (gray[pxY * width + pxX] < 185) dark++;
+        total++;
       }
     }
-    return bestRatio;
+    return total == 0 ? 0.0 : dark / total;
   }
 }
