@@ -117,6 +117,8 @@ jobs:
           printf '{"files":["ara.traineddata","eng.traineddata"]}' > assets/tessdata_config.json
       - name: Resolve packages
         run: flutter pub get
+      - name: Generate application launcher icon
+        run: dart run flutter_launcher_icons
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Run tests
