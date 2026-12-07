@@ -73,7 +73,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _analyzeFrame(CameraImage frame) async {
-    if (_frameBusy || _capturing || ++_frameNumber % 3 != 0) return;
+    if (_frameBusy || _capturing || ++_frameNumber % 2 != 0) return;
     _frameBusy = true;
     try {
       final corners = await _scanner.detectCorners(_grayFrameAsJpeg(frame));
@@ -82,13 +82,13 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _lastCorners = corners;
       if (mounted) setState(() {
         _cornersFound = true;
-        _message = _stableFrames >= 5
+        _message = _stableFrames >= 3
             ? 'ثبتت الزوايا الأربع — جارٍ تجهيز الالتقاط'
             : 'تم التعرف على الورقة — ثبّت الهاتف قليلاً';
       });
       if (_stableFrames >= 5 && _autoCaptureTimer == null) {
         _scheduleAutomaticCapture(const Duration(milliseconds: 650));
-      } else if (_stableFrames < 5) {
+      } else if (_stableFrames < 3) {
         _autoCaptureTimer?.cancel();
         _autoCaptureTimer = null;
       }
@@ -102,7 +102,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = Timer(delay, () {
       _autoCaptureTimer = null;
-      if (mounted && !_capturing && _readout == null && _stableFrames >= 5 && _lastCorners.length == 4) {
+      if (mounted && !_capturing && _readout == null && _stableFrames >= 3 && _lastCorners.length == 4) {
         _captureAndAnalyze();
       }
     });
@@ -177,13 +177,13 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     if (a.length != 4 || b.length != 4) return false;
     for (var i = 0; i < 4; i++) {
       final dx = a[i].x - b[i].x, dy = a[i].y - b[i].y;
-      if (dx * dx + dy * dy > (width * width + height * height) * 0.0004) return false;
+      if (dx * dx + dy * dy > (width * width + height * height) * 0.0036) return false;
     }
     return true;
   }
 
   Future<void> _captureAndAnalyze() async {
-    if (_capturing || _stableFrames < 5 || _lastCorners.length != 4) return;
+    if (_capturing || _stableFrames < 3 || _lastCorners.length != 4) return;
     _capturing = true;
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = null;
