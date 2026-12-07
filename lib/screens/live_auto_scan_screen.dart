@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -27,6 +28,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   Timer? _autoCaptureTimer;
   bool _starting = true, _capturing = false, _frameBusy = false, _cornersFound = false, _flashEnabled = false;
   int _stableFrames = 0, _frameNumber = 0;
+  int _lastFrameWidth = 0, _lastFrameHeight = 0;
   List<ScanPoint> _lastCorners = const [];
   String _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة';
   XFile? _photo;
@@ -47,7 +49,6 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       await controller.startImageStream(_analyzeFrame);
       if (mounted) {
         setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
-        _scheduleAutomaticCapture(const Duration(milliseconds: 1200));
       }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
@@ -81,8 +82,16 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _lastCorners = corners;
       if (mounted) setState(() {
         _cornersFound = true;
-        _message = 'تم التعرف على الورقة — جارٍ الالتقاط تلقائياً';
+        _message = _stableFrames >= 5
+            ? 'ثبتت الزوايا الأربع — جارٍ تجهيز الالتقاط'
+            : 'تم التعرف على الورقة — ثبّت الهاتف قليلاً';
       });
+      if (_stableFrames >= 5 && _autoCaptureTimer == null) {
+        _scheduleAutomaticCapture(const Duration(milliseconds: 650));
+      } else if (_stableFrames < 5) {
+        _autoCaptureTimer?.cancel();
+        _autoCaptureTimer = null;
+      }
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
       if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة حتى تظهر المربعات الأربع'; });
@@ -92,8 +101,58 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   void _scheduleAutomaticCapture(Duration delay) {
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = Timer(delay, () {
-      if (mounted && !_capturing && _readout == null) _captureAndAnalyze();
+      _autoCaptureTimer = null;
+      if (mounted && !_capturing && _readout == null && _stableFrames >= 5 && _lastCorners.length == 4) {
+        _captureAndAnalyze();
+      }
     });
+  }
+
+  Future<OmrReadout> _readCapturedPhoto(XFile photo) async {
+    final bytes = await photo.readAsBytes();
+    final decoded = imglib.decodeImage(bytes);
+    List<ScanPoint>? mappedCorners;
+    if (decoded != null && _lastCorners.length == 4 && _lastFrameWidth > 0 && _lastFrameHeight > 0) {
+      final previewAspect = _lastFrameWidth / _lastFrameHeight;
+      final photoAspect = decoded.width / decoded.height;
+      final aspectDifference = (previewAspect - photoAspect).abs() / previewAspect;
+      // Preview and still capture can use different resolutions. Reuse the
+      // already detected marker centers when their orientation/aspect match.
+      if (aspectDifference <= 0.08) {
+        mappedCorners = _lastCorners.map((p) => ScanPoint(
+          p.x * decoded.width / _lastFrameWidth,
+          p.y * decoded.height / _lastFrameHeight,
+        )).toList(growable: false);
+      }
+    }
+    return _scanner.scan(imageBytes: bytes, corners: mappedCorners, exam: widget.exam);
+  }
+
+  Future<void> _retryProcessing() async {
+    final photo = _photo;
+    if (photo == null || _capturing) return;
+    setState(() { _capturing = true; _message = 'تُعاد معالجة الصورة المحفوظة…'; });
+    try {
+      final readout = await _readCapturedPhoto(photo);
+      if (!mounted) return;
+      setState(() { _readout = readout; _capturing = false; _message = 'اكتملت القراءة'; });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _capturing = false; _message = 'تعذرت قراءة الصورة المحفوظة: $e'; });
+    }
+  }
+
+  Widget _captureErrorView() {
+    final photo = _photo!;
+    return SafeArea(child: Column(children: [
+      Expanded(child: Image.file(File(photo.path), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Center(child: Text('تم الاحتفاظ بالصورة، لكن تعذر عرض المعاينة.')))),
+      Padding(padding: const EdgeInsets.all(12), child: Text(_message, textAlign: TextAlign.center)),
+      Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 12), child: Row(children: [
+        Expanded(child: OutlinedButton.icon(onPressed: _retry, icon: const Icon(Icons.camera_alt), label: const Text('إعادة التصوير'))),
+        const SizedBox(width: 10),
+        Expanded(child: FilledButton.icon(onPressed: _capturing ? null : _retryProcessing, icon: const Icon(Icons.refresh), label: const Text('إعادة معالجة الصورة'))),
+      ])),
+    ]));
   }
 
   Uint8List _grayFrameAsJpeg(CameraImage frame) {
@@ -109,6 +168,8 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     var oriented = image;
     final rotation = _controller?.description.sensorOrientation ?? 0;
     if (rotation == 90 || rotation == 180 || rotation == 270) oriented = imglib.copyRotate(image, angle: rotation);
+    _lastFrameWidth = oriented.width;
+    _lastFrameHeight = oriented.height;
     return Uint8List.fromList(imglib.encodeJpg(oriented, quality: 65));
   }
 
@@ -122,24 +183,26 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _captureAndAnalyze() async {
-    if (_capturing) return;
+    if (_capturing || _stableFrames < 5 || _lastCorners.length != 4) return;
     _capturing = true;
+    _autoCaptureTimer?.cancel();
+    _autoCaptureTimer = null;
     try {
       final controller = _controller;
-      if (controller == null || !controller.value.isInitialized) return;
+      if (controller == null || !controller.value.isInitialized) throw StateError('الكاميرا غير جاهزة.');
       await controller.stopImageStream();
       await SystemSound.play(SystemSoundType.alert);
       await HapticFeedback.mediumImpact();
       final photo = await controller.takePicture();
-      final readout = await _scanner.scan(imageBytes: await photo.readAsBytes(), exam: widget.exam);
+      if (mounted) setState(() { _photo = photo; _message = 'تم التقاط الصورة — جارٍ قراءة الإجابات…'; });
+      final readout = await _readCapturedPhoto(photo);
       if (!mounted) return;
-      setState(() { _photo = photo; _readout = readout; _message = 'اكتملت القراءة — الأخضر صحيح والأحمر خاطئ'; });
+      setState(() { _readout = readout; _capturing = false; _message = 'اكتملت القراءة — الأخضر صحيح والأحمر خاطئ'; });
     } catch (e) {
       if (!mounted) return;
-      setState(() { _message = 'تعذرت قراءة الورقة: $e'; _capturing = false; });
-      final controller = _controller;
-      if (controller != null && controller.value.isInitialized && !controller.value.isStreamingImages) await controller.startImageStream(_analyzeFrame);
-      _scheduleAutomaticCapture(const Duration(milliseconds: 700));
+      // Keep the captured photo on screen. Never loop back into repeated
+      // automatic captures after a recognition failure.
+      setState(() { _message = 'تم الاحتفاظ بالصورة، لكن تعذرت قراءتها: $e'; _capturing = false; });
     }
   }
 
@@ -176,7 +239,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
 
   Future<void> _retry() async {
     _autoCaptureTimer?.cancel();
-    setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
+    setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _lastFrameWidth = 0; _lastFrameHeight = 0; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
     final c = _controller;
     if (c != null && c.value.isInitialized && !c.value.isStreamingImages) await c.startImageStream(_analyzeFrame);
     _scheduleAutomaticCapture(const Duration(milliseconds: 700));
@@ -201,13 +264,14 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         actions: [
           IconButton(
             tooltip: _flashEnabled ? 'إيقاف الفلاش' : 'تشغيل الفلاش',
-            onPressed: _starting || r != null ? null : _toggleFlash,
+            onPressed: _starting || _photo != null || r != null ? null : _toggleFlash,
             icon: Icon(_flashEnabled ? Icons.flash_on : Icons.flash_off),
           ),
         ],
       ),
       body: _starting ? const Center(child: CircularProgressIndicator())
         : r != null ? _resultView(r)
+        : _photo != null ? _captureErrorView()
         : c == null || !c.value.isInitialized
           ? Center(child: Text(_message, textAlign: TextAlign.center))
           : Stack(fit: StackFit.expand, children: [
