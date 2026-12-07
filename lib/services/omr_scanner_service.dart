@@ -240,7 +240,7 @@ class OmrScannerService {
       // Count distinct bubble centers that contain a meaningful dark fill.
       // Any two marked options make the whole question invalid (zero points),
       // even if one mark is darker than the other.
-      final markedIndexes = <int>[for (var i = 0; i < scores.length; i++) if (scores[i] >= 0.22) i];
+      final markedIndexes = <int>[for (var i = 0; i < scores.length; i++) if (scores[i] >= 0.35) i];
       displayedMarkedOptions.add(markedIndexes);
       final markedOptions = markedIndexes.length;
       if (markedOptions == 0) {
@@ -507,17 +507,18 @@ class OmrScannerService {
   }
 
   double _darkRatio(Uint8List gray, int width, int height, int cx, int cy) {
-    // Read only the center of the bubble. Searching around the center can
-    // overlap the printed outline of a neighboring/empty bubble and falsely
-    // classify every option as shaded (especially on camera photos).
-    const radius = 5;
+    // Sample a very small central core. The printed bubble outline is several
+    // pixels thick after perspective warping; a wider sample can touch that
+    // outline when the photographed page is shifted by only 2-3 pixels and
+    // falsely report every option as marked.
+    const radius = 2;
     var dark = 0, total = 0;
     for (var y = -radius; y <= radius; y++) {
       for (var x = -radius; x <= radius; x++) {
         if (x * x + y * y > radius * radius) continue;
         final pxX = cx + x, pxY = cy + y;
         if (pxX < 0 || pxY < 0 || pxX >= width || pxY >= height) continue;
-        if (gray[pxY * width + pxX] < 185) dark++;
+        if (gray[pxY * width + pxX] < 170) dark++;
         total++;
       }
     }
