@@ -275,6 +275,7 @@ class OmrScannerService {
       // Be conservative: a weak shadow, print artifact, or a few dark pixels
       // must not become a student's answer. Ambiguous marks are sent to review
       // rather than guessed, protecting students from false-positive scoring.
+      const weakMarkThreshold = 0.22;
       const markThreshold = 0.48;
       const minimumWinnerScore = 0.58;
       const minimumWinnerGap = 0.18;
@@ -284,10 +285,11 @@ class OmrScannerService {
       ];
       displayedMarkedOptions.add(markedIndexes);
       final markedOptions = markedIndexes.length;
-      if (markedOptions == 0) {
+      if (markedOptions == 0 && best < weakMarkThreshold) {
         displayedAnswers.add(null);
         blanks.add(OmrSheetService.visualQuestionNumber(layoutExam, q));
-      } else if (markedOptions > 1 ||
+      } else if (markedOptions == 0 ||
+          markedOptions > 1 ||
           best < minimumWinnerScore ||
           best - second < minimumWinnerGap) {
         displayedAnswers.add(null);
