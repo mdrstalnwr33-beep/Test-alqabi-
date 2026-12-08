@@ -49,6 +49,9 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       await controller.startImageStream(_analyzeFrame);
       if (mounted) {
         setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
+        // Preview corner detection is only a visual aid. Do not make the
+        // user wait for it: the still image is validated by scan() below.
+        _scheduleAutomaticCapture(const Duration(milliseconds: 1400));
       }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
@@ -83,18 +86,12 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       if (mounted) setState(() {
         _cornersFound = true;
         _message = _stableFrames >= 3
-            ? 'ثبتت الزوايا الأربع — جارٍ تجهيز الالتقاط'
+            ? 'تم التعرف على الورقة — جارٍ الالتقاط تلقائياً'
             : 'تم التعرف على الورقة — ثبّت الهاتف قليلاً';
       });
-      if (_stableFrames >= 5 && _autoCaptureTimer == null) {
-        _scheduleAutomaticCapture(const Duration(milliseconds: 650));
-      } else if (_stableFrames < 3) {
-        _autoCaptureTimer?.cancel();
-        _autoCaptureTimer = null;
-      }
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
-      if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة حتى تظهر المربعات الأربع'; });
+      if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'جارٍ التقاط الصورة تلقائياً — قرّب الورقة كاملة'; });
     } finally { _frameBusy = false; }
   }
 
@@ -102,7 +99,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = Timer(delay, () {
       _autoCaptureTimer = null;
-      if (mounted && !_capturing && _readout == null && _stableFrames >= 3 && _lastCorners.length == 4) {
+      if (mounted && !_capturing && _readout == null && _photo == null) {
         _captureAndAnalyze();
       }
     });
@@ -183,7 +180,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _captureAndAnalyze() async {
-    if (_capturing || _stableFrames < 3 || _lastCorners.length != 4) return;
+    if (_capturing || _readout != null || _photo != null) return;
     _capturing = true;
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = null;
@@ -200,9 +197,23 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       setState(() { _readout = readout; _capturing = false; _message = 'اكتملت القراءة — الأخضر صحيح والأحمر خاطئ'; });
     } catch (e) {
       if (!mounted) return;
-      // Keep the captured photo on screen. Never loop back into repeated
-      // automatic captures after a recognition failure.
-      setState(() { _message = 'تم الاحتفاظ بالصورة، لكن تعذرت قراءتها: $e'; _capturing = false; });
+      // A failed recognition is expected while the page is moving or partly
+      // outside the frame. Retry automatically instead of trapping the user
+      // on an error screen or requiring a manual shutter button.
+      setState(() {
+        _photo = null;
+        _readout = null;
+        _capturing = false;
+        _stableFrames = 0;
+        _lastCorners = const [];
+        _cornersFound = false;
+        _message = 'لم تكتمل قراءة الورقة — أعد توجيهها، وسيُعاد الالتقاط تلقائياً';
+      });
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized && !controller.value.isStreamingImages) {
+        await controller.startImageStream(_analyzeFrame);
+      }
+      _scheduleAutomaticCapture(const Duration(milliseconds: 900));
     }
   }
 
@@ -242,7 +253,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _lastFrameWidth = 0; _lastFrameHeight = 0; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
     final c = _controller;
     if (c != null && c.value.isInitialized && !c.value.isStreamingImages) await c.startImageStream(_analyzeFrame);
-    _scheduleAutomaticCapture(const Duration(milliseconds: 700));
+    _scheduleAutomaticCapture(const Duration(milliseconds: 900));
   }
 
   @override
