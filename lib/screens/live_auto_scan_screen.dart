@@ -112,7 +112,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     });
   }
 
-  Future<OmrReadout> _readCapturedPhoto(XFile photo) async {
+  Future<OmrReadout> _readCapturedPhoto(XFile photo, {String? variantCodeOverride}) async {
     final bytes = await photo.readAsBytes();
     final decoded = imglib.decodeImage(bytes);
     List<ScanPoint>? mappedCorners;
@@ -144,18 +144,19 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       imageBytes: bytes,
       corners: stillCorners ?? mappedCorners,
       exam: widget.exam,
+      variantCodeOverride: variantCodeOverride,
     ).timeout(
       const Duration(seconds: 25),
       onTimeout: () => throw TimeoutException('انتهت مهلة قراءة الورقة.'),
     );
   }
 
-  Future<void> _retryProcessing() async {
+  Future<void> _retryProcessing({String? variantCodeOverride}) async {
     final photo = _photo;
     if (photo == null || _capturing) return;
     setState(() { _capturing = true; _message = 'تُعاد معالجة الصورة المحفوظة…'; });
     try {
-      final readout = await _readCapturedPhoto(photo);
+      final readout = await _readCapturedPhoto(photo, variantCodeOverride: variantCodeOverride);
       if (!mounted) return;
       setState(() { _readout = readout; _capturing = false; _message = 'اكتملت القراءة'; });
     } catch (e) {
@@ -164,16 +165,49 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     }
   }
 
+  Future<void> _enterVariantCode() async {
+    final controller = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('إدخال كود النموذج'),
+        content: TextField(
+          controller: controller,
+          textCapitalization: TextCapitalization.characters,
+          textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(
+            labelText: 'مثال: Q1611-004',
+            hintText: 'Q1611-004',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('متابعة')),
+        ],
+      ),
+    );
+    final entered = code?.trim().toUpperCase() ?? '';
+    controller.dispose();
+    if (entered.isEmpty || !mounted) return;
+    await _retryProcessing(variantCodeOverride: entered);
+  }
+
   Widget _captureErrorView() {
     final photo = _photo!;
     return SafeArea(child: Column(children: [
       Expanded(child: Image.file(File(photo.path), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Center(child: Text('تم الاحتفاظ بالصورة، لكن تعذر عرض المعاينة.')))),
       Padding(padding: const EdgeInsets.all(12), child: Text(_message, textAlign: TextAlign.center)),
-      Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 12), child: Row(children: [
+      Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 8), child: Row(children: [
         Expanded(child: OutlinedButton.icon(onPressed: _retry, icon: const Icon(Icons.camera_alt), label: const Text('إعادة التصوير'))),
         const SizedBox(width: 10),
-        Expanded(child: FilledButton.icon(onPressed: _capturing ? null : _retryProcessing, icon: const Icon(Icons.refresh), label: const Text('إعادة معالجة الصورة'))),
+        Expanded(child: FilledButton.icon(onPressed: _capturing ? null : _retryProcessing, icon: const Icon(Icons.refresh), label: const Text('إعادة المعالجة'))),
       ])),
+      if (widget.exam.variants.isNotEmpty)
+        Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), child: OutlinedButton.icon(
+          onPressed: _capturing ? null : _enterVariantCode,
+          icon: const Icon(Icons.keyboard),
+          label: const Text('إدخال كود النموذج يدوياً'),
+        )),
     ]));
   }
 
