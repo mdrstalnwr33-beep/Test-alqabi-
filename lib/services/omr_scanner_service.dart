@@ -193,7 +193,7 @@ class OmrScannerService {
     return selected;
   }
 
-  Future<OmrReadout> scan({required List<int> imageBytes, List<ScanPoint>? corners, required Exam exam}) async {
+  Future<OmrReadout> scan({required List<int> imageBytes, List<ScanPoint>? corners, required Exam exam, String? variantCodeOverride}) async {
     final bytes = Uint8List.fromList(imageBytes);
     final source = imglib.decodeImage(bytes);
     if (source == null) throw StateError('تعذر قراءة الصورة.');
@@ -209,12 +209,17 @@ class OmrScannerService {
     );
     final warped = imglib.decodeImage(warpedBytes);
     if (warped == null) throw StateError('تعذر تجهيز صورة الورقة بعد ضبط المنظور.');
-    return _readWarped(warped, exam);
+    return _readWarped(warped, exam, variantCodeOverride: variantCodeOverride);
   }
 
-  Future<OmrReadout> _readWarped(imglib.Image warped, Exam exam) async {
+  Future<OmrReadout> _readWarped(imglib.Image warped, Exam exam, {String? variantCodeOverride}) async {
     final identity = await (_identityReader?.call(warped) ?? _readStudentIdentity(warped));
-    var variantCode = await (_variantCodeReader?.call(warped) ?? _readVariantCode(warped));
+    // A teacher may enter the printed code manually when OCR cannot read it.
+    // The override is still checked against this exam's registered variants below.
+    var variantCode = variantCodeOverride?.trim().toUpperCase();
+    if (variantCode == null || variantCode.isEmpty) {
+      variantCode = await (_variantCodeReader?.call(warped) ?? _readVariantCode(warped));
+    }
     ExamVariant? variant;
     // A plain BASE sheet remains valid even after shuffled variants are created.
     if (variantCode == 'BASE') {
