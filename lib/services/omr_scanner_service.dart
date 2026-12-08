@@ -272,13 +272,24 @@ class OmrScannerService {
       // Count distinct bubble centers that contain a meaningful dark fill.
       // Any two marked options make the whole question invalid (zero points),
       // even if one mark is darker than the other.
-      final markedIndexes = <int>[for (var i = 0; i < scores.length; i++) if (scores[i] >= 0.35) i];
+      // Be conservative: a weak shadow, print artifact, or a few dark pixels
+      // must not become a student's answer. Ambiguous marks are sent to review
+      // rather than guessed, protecting students from false-positive scoring.
+      const markThreshold = 0.48;
+      const minimumWinnerScore = 0.58;
+      const minimumWinnerGap = 0.18;
+      final markedIndexes = <int>[
+        for (var i = 0; i < scores.length; i++)
+          if (scores[i] >= markThreshold) i,
+      ];
       displayedMarkedOptions.add(markedIndexes);
       final markedOptions = markedIndexes.length;
       if (markedOptions == 0) {
         displayedAnswers.add(null);
         blanks.add(OmrSheetService.visualQuestionNumber(layoutExam, q));
-      } else if (markedOptions > 1 || best < 0.48 || best - second < 0.14) {
+      } else if (markedOptions > 1 ||
+          best < minimumWinnerScore ||
+          best - second < minimumWinnerGap) {
         displayedAnswers.add(null);
         ambiguous.add(OmrSheetService.visualQuestionNumber(layoutExam, q));
       } else {
@@ -543,14 +554,17 @@ class OmrScannerService {
     // pixels thick after perspective warping; a wider sample can touch that
     // outline when the photographed page is shifted by only 2-3 pixels and
     // falsely report every option as marked.
-    const radius = 2;
+    // A 7-pixel central disk is less sensitive to a one-pixel warp shift
+    // than the former tiny 5-pixel disk, while remaining well inside the
+    // printed bubble outline.
+    const radius = 3;
     var dark = 0, total = 0;
     for (var y = -radius; y <= radius; y++) {
       for (var x = -radius; x <= radius; x++) {
         if (x * x + y * y > radius * radius) continue;
         final pxX = cx + x, pxY = cy + y;
         if (pxX < 0 || pxY < 0 || pxX >= width || pxY >= height) continue;
-        if (gray[pxY * width + pxX] < 170) dark++;
+        if (gray[pxY * width + pxX] < 165) dark++;
         total++;
       }
     }
