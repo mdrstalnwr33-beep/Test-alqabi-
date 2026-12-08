@@ -48,7 +48,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _controller = controller;
       await controller.startImageStream(_analyzeFrame);
       if (mounted) {
-        setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
+        setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا ثم اضغط زر الالتقاط اليدوي'; });
         // Wait until all four printed markers are detected and stable before
         // taking a still photo. A timer from camera startup captured the room
         // or a partly framed sheet before the user had aligned the page.
@@ -134,15 +134,14 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     // shifts every bubble and produces a plausible-looking but wrong grade.
     // Prefer detecting the four markers on the exact still image being read;
     // retain preview coordinates only as a fallback for difficult lighting.
-    List<ScanPoint>? stillCorners;
-    try {
-      stillCorners = await _scanner.detectCorners(bytes);
-    } catch (_) {
-      stillCorners = mappedCorners;
-    }
+    // Never score a still photo using coordinates borrowed from the live
+    // preview. The camera may crop/rotate the still image differently; even a
+    // small shift moves every bubble sample. If the still markers cannot be
+    // found, stop and ask for a clearer photo rather than risk a wrong grade.
+    final stillCorners = await _scanner.detectCorners(bytes);
     return _scanner.scan(
       imageBytes: bytes,
-      corners: stillCorners ?? mappedCorners,
+      corners: stillCorners,
       exam: widget.exam,
       variantCodeOverride: variantCodeOverride,
     ).timeout(
