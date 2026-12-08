@@ -288,13 +288,21 @@ class OmrScannerService {
         for (var i = 0; i < scores.length; i++)
           if (scores[i] >= markThreshold) i,
       ];
+      // Keep a second, more sensitive list for faint pencil/pen marks. If one
+      // option is dark and another has a credible partial fill, do not silently
+      // accept the darker one as the only answer: flag the question for review.
+      final possibleMarkedIndexes = <int>[
+        for (var i = 0; i < scores.length; i++)
+          if (scores[i] >= weakMarkThreshold) i,
+      ];
       displayedMarkedOptions.add(markedIndexes);
       final markedOptions = markedIndexes.length;
-      if (markedOptions == 0 && best < weakMarkThreshold) {
+      if (possibleMarkedIndexes.isEmpty) {
         displayedAnswers.add(null);
         blanks.add(OmrSheetService.visualQuestionNumber(layoutExam, q));
       } else if (markedOptions == 0 ||
           markedOptions > 1 ||
+          possibleMarkedIndexes.length > 1 ||
           best < minimumWinnerScore ||
           best - second < minimumWinnerGap) {
         displayedAnswers.add(null);
