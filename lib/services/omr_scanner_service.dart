@@ -334,12 +334,15 @@ class OmrScannerService {
   }
 
   Future<String> _readVariantCode(imglib.Image warped) async {
-    const left = 48, top = 1620, width = 500, height = 52;
+    // The code sits very close to the lower paper edge. A narrow crop starting
+    // at y=1620 can cut off the upper part after perspective correction,
+    // especially when the sheet is slightly tilted. Read a wider lower band.
+    const left = 24, top = 1545, width = 570, height = 115;
     if (warped.width < left + width || warped.height < top + height) return '';
     final crop = imglib.grayscale(imglib.copyCrop(
       warped, x: left, y: top, width: width, height: height,
     ));
-    imglib.contrast(crop, contrast: 145);
+    imglib.contrast(crop, contrast: 155);
     final enlarged = imglib.copyResize(
       crop, width: width * 3, height: height * 3,
       interpolation: imglib.Interpolation.linear,
@@ -348,15 +351,24 @@ class OmrScannerService {
     final file = File('${dir.path}/variant_code.png');
     try {
       await file.writeAsBytes(imglib.encodePng(enlarged), flush: true);
-      final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
-        language: 'eng',
-        engine: OCREngine.tesseract,
-        options: {'tessedit_pageseg_mode': '7', 'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:'},
-      ));
-      final normalized = raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
-      if (normalized.contains('BASE')) return 'BASE';
-      final match = RegExp(r'Q[A-Z0-9]{4}-[0-9]{2,3}').firstMatch(normalized);
-      return match?.group(0) ?? '';
+      // Different page-segmentation modes help with the boxed CODE label and
+      // with slight rotation/spacing changes. Never guess a code: accept only
+      // a complete code matching the registered format.
+      for (final pageMode in ['7', '6', '11']) {
+        final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
+          language: 'eng',
+          engine: OCREngine.tesseract,
+          options: {
+            'tessedit_pageseg_mode': pageMode,
+            'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:',
+          },
+        ));
+        final normalized = raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
+        if (normalized.contains('BASE')) return 'BASE';
+        final match = RegExp(r'Q[A-Z0-9]{4}-[0-9]{2,3}').firstMatch(normalized);
+        if (match != null) return match.group(0)!;
+      }
+      return '';
     } finally {
       if (await dir.exists()) await dir.delete(recursive: true);
     }
