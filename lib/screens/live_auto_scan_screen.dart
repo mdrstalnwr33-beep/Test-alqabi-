@@ -122,7 +122,22 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         )).toList(growable: false);
       }
     }
-    return _scanner.scan(imageBytes: bytes, corners: mappedCorners, exam: widget.exam);
+    // The still photo can have a different crop, orientation, or resolution
+    // from the preview YUV stream. Reusing preview coordinates in that case
+    // shifts every bubble and produces a plausible-looking but wrong grade.
+    // Prefer detecting the four markers on the exact still image being read;
+    // retain preview coordinates only as a fallback for difficult lighting.
+    List<ScanPoint>? stillCorners;
+    try {
+      stillCorners = await _scanner.detectCorners(bytes);
+    } catch (_) {
+      stillCorners = mappedCorners;
+    }
+    return _scanner.scan(
+      imageBytes: bytes,
+      corners: stillCorners ?? mappedCorners,
+      exam: widget.exam,
+    );
   }
 
   Future<void> _retryProcessing() async {

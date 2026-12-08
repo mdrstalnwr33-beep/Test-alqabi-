@@ -101,7 +101,10 @@ class OmrScannerService {
         if (seen[start] != 0) continue;
         final p = small.getPixel(x, y);
         final gray = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
-        if (gray > 65) { seen[start] = 1; continue; }
+        // Camera photos often lift black ink into the 70–90 range because of
+        // glare, compression, and uneven exposure. A slightly more tolerant
+        // threshold keeps the printed calibration markers discoverable.
+        if (gray > 90) { seen[start] = 1; continue; }
         queue
           ..clear()
           ..add(start);
@@ -122,7 +125,7 @@ class OmrScannerService {
               seen[ni] = 1;
               final np = small.getPixel(nx, ny);
               final ng = 0.299 * np.r + 0.587 * np.g + 0.114 * np.b;
-              if (ng <= 65) queue.add(ni);
+              if (ng <= 90) queue.add(ni);
             }
           }
         }
@@ -130,7 +133,7 @@ class OmrScannerService {
         final ratio = bw / bh;
         final area = bw * bh;
         if (bw >= 7 && bh >= 7 && bw <= w * 0.045 && bh <= w * 0.045 &&
-            ratio >= 0.68 && ratio <= 1.45 && queue.length >= area * 0.48) {
+            ratio >= 0.68 && ratio <= 1.45 && queue.length >= area * 0.42) {
           candidates.add(ScanPoint((minX + maxX) / 2, (minY + maxY) / 2));
           sizes.add([bw, bh]);
         }
