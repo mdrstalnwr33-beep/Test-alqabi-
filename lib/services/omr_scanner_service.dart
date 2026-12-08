@@ -183,12 +183,30 @@ class OmrScannerService {
 
   Future<OmrReadout> scan({required List<int> imageBytes, List<ScanPoint>? corners, required Exam exam}) async {
     final bytes = Uint8List.fromList(imageBytes);
-    final source = imglib.decodeImage(bytes);
+    var source = imglib.decodeImage(bytes);
     if (source == null) throw StateError('تعذر قراءة الصورة.');
     final detectedCorners = corners ?? await detectCorners(bytes);
     if (detectedCorners.length != 4) throw ArgumentError('تعذر تحديد زوايا الورقة تلقائياً.');
     _validateCorners(detectedCorners, source.width, source.height);
+
+    // High-resolution phone stills make the pure-Dart perspective loop and
+    // OCR unnecessarily slow. The printed markers and bubbles remain clear
+    // after reducing the source to 1600 px wide, while the final normalized
+    // page is still rendered at outputWidth x outputHeight.
+    if (source.width > 1600) {
+      final scale = 1600 / source.width;
+      source = imglib.copyResize(source, width: 1600);
+      final scaledCorners = detectedCorners
+          .map((p) => ScanPoint(p.x * scale, p.y * scale))
+          .toList(growable: false);
+      final warped = _warp(source, scaledCorners);
+      return _readWarped(warped, exam);
+    }
     final warped = _warp(source, detectedCorners);
+    return _readWarped(warped, exam);
+  }
+
+  Future<OmrReadout> _readWarped(imglib.Image warped, Exam exam) async {
     final identity = await (_identityReader?.call(warped) ?? _readStudentIdentity(warped));
     var variantCode = await (_variantCodeReader?.call(warped) ?? _readVariantCode(warped));
     ExamVariant? variant;

@@ -137,6 +137,9 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       imageBytes: bytes,
       corners: stillCorners ?? mappedCorners,
       exam: widget.exam,
+    ).timeout(
+      const Duration(seconds: 25),
+      onTimeout: () => throw TimeoutException('انتهت مهلة قراءة الورقة.'),
     );
   }
 
