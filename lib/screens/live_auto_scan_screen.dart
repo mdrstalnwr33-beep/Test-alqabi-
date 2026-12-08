@@ -49,9 +49,9 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       await controller.startImageStream(_analyzeFrame);
       if (mounted) {
         setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
-        // Preview corner detection is only a visual aid. Do not make the
-        // user wait for it: the still image is validated by scan() below.
-        _scheduleAutomaticCapture(const Duration(milliseconds: 1400));
+        // Wait until all four printed markers are detected and stable before
+        // taking a still photo. A timer from camera startup captured the room
+        // or a partly framed sheet before the user had aligned the page.
       }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
@@ -85,13 +85,21 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _lastCorners = corners;
       if (mounted) setState(() {
         _cornersFound = true;
-        _message = _stableFrames >= 3
-            ? 'تم التعرف على الورقة — جارٍ الالتقاط تلقائياً'
+        _message = _stableFrames >= 5
+            ? 'ثبتت الزوايا الأربع — جارٍ الالتقاط تلقائياً'
             : 'تم التعرف على الورقة — ثبّت الهاتف قليلاً';
       });
+      if (_stableFrames >= 5 && _autoCaptureTimer == null) {
+        _scheduleAutomaticCapture(const Duration(milliseconds: 550));
+      } else if (_stableFrames < 5) {
+        _autoCaptureTimer?.cancel();
+        _autoCaptureTimer = null;
+      }
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
-      if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'جارٍ التقاط الصورة تلقائياً — قرّب الورقة كاملة'; });
+      _autoCaptureTimer?.cancel();
+      _autoCaptureTimer = null;
+      if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة وثبّت الهاتف حتى تثبت الزوايا الأربع'; });
     } finally { _frameBusy = false; }
   }
 
@@ -99,7 +107,8 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = Timer(delay, () {
       _autoCaptureTimer = null;
-      if (mounted && !_capturing && _readout == null && _photo == null) {
+      if (mounted && !_capturing && _readout == null && _photo == null &&
+          _stableFrames >= 5 && _lastCorners.length == 4) {
         _captureAndAnalyze();
       }
     });
@@ -198,8 +207,10 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _captureAndAnalyze() async {
-    if (_capturing || _readout != null || _photo != null) return;
+    if (_capturing || _readout != null || _photo != null ||
+        _stableFrames < 5 || _lastCorners.length != 4) return;
     _capturing = true;
+    XFile? capturedPhoto;
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = null;
     try {
@@ -208,30 +219,30 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       await controller.stopImageStream();
       await SystemSound.play(SystemSoundType.alert);
       await HapticFeedback.mediumImpact();
-      final photo = await controller.takePicture();
-      if (mounted) setState(() { _photo = photo; _message = 'تم التقاط الصورة — جارٍ قراءة الإجابات…'; });
-      final readout = await _readCapturedPhoto(photo);
+      capturedPhoto = await controller.takePicture();
+      if (mounted) setState(() { _photo = capturedPhoto; _message = 'تم التقاط الصورة — جارٍ قراءة الإجابات…'; });
+      final readout = await _readCapturedPhoto(capturedPhoto);
       if (!mounted) return;
       setState(() { _readout = readout; _capturing = false; _message = 'اكتملت القراءة — الأخضر صحيح والأحمر خاطئ'; });
     } catch (e) {
       if (!mounted) return;
-      // A failed recognition is expected while the page is moving or partly
-      // outside the frame. Retry automatically instead of trapping the user
-      // on an error screen or requiring a manual shutter button.
+      // Keep the captured still image when OMR reading fails. This prevents
+      // an endless capture/retry loop and lets the user retry processing the
+      // exact same photo or retake it after adjusting the page.
       setState(() {
-        _photo = null;
+        _photo = capturedPhoto;
         _readout = null;
         _capturing = false;
         _stableFrames = 0;
         _lastCorners = const [];
         _cornersFound = false;
-        _message = 'لم تكتمل قراءة الورقة — أعد توجيهها، وسيُعاد الالتقاط تلقائياً';
+        _message = 'تم التقاط الصورة لكن تعذرت قراءتها: $e';
       });
       final controller = _controller;
-      if (controller != null && controller.value.isInitialized && !controller.value.isStreamingImages) {
+      if (capturedPhoto == null && controller != null &&
+          controller.value.isInitialized && !controller.value.isStreamingImages) {
         await controller.startImageStream(_analyzeFrame);
       }
-      _scheduleAutomaticCapture(const Duration(milliseconds: 900));
     }
   }
 
@@ -270,8 +281,10 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     _autoCaptureTimer?.cancel();
     setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _lastFrameWidth = 0; _lastFrameHeight = 0; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
     final c = _controller;
-    if (c != null && c.value.isInitialized && !c.value.isStreamingImages) await c.startImageStream(_analyzeFrame);
-    _scheduleAutomaticCapture(const Duration(milliseconds: 900));
+    if (c != null && c.value.isInitialized && !c.value.isStreamingImages) {
+      await c.startImageStream(_analyzeFrame);
+    }
+    // The frame analyzer will schedule capture only after five stable frames.
   }
 
   @override
