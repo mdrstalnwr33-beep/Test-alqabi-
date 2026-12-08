@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:tesseract_ocr/tesseract_ocr.dart';
 import 'package:tesseract_ocr/ocr_engine_config.dart';
 import 'package:image/image.dart' as imglib;
@@ -85,7 +86,18 @@ class OmrScannerService {
   }
 
   static const outputWidth = 1190, outputHeight = 1684;
+
+  /// Runs connected-component corner detection away from Flutter's UI isolate.
+  /// The worker returns primitive coordinate pairs so no custom objects cross
+  /// the isolate boundary.
   Future<List<ScanPoint>> detectCorners(Uint8List imageBytes) async {
+    final coordinates = await Isolate.run(
+      () => _detectCornerCoordinates(imageBytes),
+    );
+    return coordinates.map((p) => ScanPoint(p[0], p[1])).toList(growable: false);
+  }
+
+  List<ScanPoint> _detectCornersSync(Uint8List imageBytes) {
     final decoded = imglib.decodeImage(imageBytes);
     if (decoded == null) throw StateError('تعذر قراءة الصورة.');
     final scale = decoded.width > 1200 ? 1200 / decoded.width : 1.0;
@@ -183,26 +195,20 @@ class OmrScannerService {
 
   Future<OmrReadout> scan({required List<int> imageBytes, List<ScanPoint>? corners, required Exam exam}) async {
     final bytes = Uint8List.fromList(imageBytes);
-    var source = imglib.decodeImage(bytes);
+    final source = imglib.decodeImage(bytes);
     if (source == null) throw StateError('تعذر قراءة الصورة.');
     final detectedCorners = corners ?? await detectCorners(bytes);
     if (detectedCorners.length != 4) throw ArgumentError('تعذر تحديد زوايا الورقة تلقائياً.');
     _validateCorners(detectedCorners, source.width, source.height);
 
-    // High-resolution phone stills make the pure-Dart perspective loop and
-    // OCR unnecessarily slow. The printed markers and bubbles remain clear
-    // after reducing the source to 1600 px wide, while the final normalized
-    // page is still rendered at outputWidth x outputHeight.
-    if (source.width > 1600) {
-      final scale = 1600 / source.width;
-      source = imglib.copyResize(source, width: 1600);
-      final scaledCorners = detectedCorners
-          .map((p) => ScanPoint(p.x * scale, p.y * scale))
-          .toList(growable: false);
-      final warped = _warp(source, scaledCorners);
-      return _readWarped(warped, exam);
-    }
-    final warped = _warp(source, detectedCorners);
+    // Perspective correction touches roughly two million pixels. Run it in a
+    // worker isolate so the preview, progress state and Android UI stay alive.
+    final coordinates = detectedCorners.map((p) => [p.x, p.y]).toList(growable: false);
+    final warpedBytes = await Isolate.run(
+      () => _warpPageInBackground(bytes, coordinates),
+    );
+    final warped = imglib.decodeImage(warpedBytes);
+    if (warped == null) throw StateError('تعذر تجهيز صورة الورقة بعد ضبط المنظور.');
     return _readWarped(warped, exam);
   }
 
@@ -248,7 +254,12 @@ class OmrScannerService {
     final displayedMarkedOptions = <List<int>>[];
     // Normalize local illumination once per page before measuring bubbles.
     // This reduces false blanks caused by phone shadows and uneven lighting.
-    final normalizedGray = _normalizeForLighting(warped);
+    // Illumination normalization is also pixel-heavy; keep it off the UI
+    // isolate for the same reason as perspective correction.
+    final warpedForWorker = Uint8List.fromList(imglib.encodeJpg(warped, quality: 90));
+    final normalizedGray = await Isolate.run(
+      () => _normalizeEncodedPageInBackground(warpedForWorker),
+    );
     for (var q = 0; q < layoutExam.questionCount; q++) {
       final scores = <double>[];
       for (var option = 0; option < layoutExam.optionsFor(q); option++) {
@@ -545,4 +556,33 @@ class OmrScannerService {
     }
     return total == 0 ? 0.0 : dark / total;
   }
+}
+
+
+/// Isolate entry point for corner detection. Only primitive values are sent
+/// back to the UI isolate.
+List<List<double>> _detectCornerCoordinates(Uint8List bytes) {
+  return OmrScannerService()._detectCornersSync(bytes)
+      .map((p) => <double>[p.x, p.y]).toList(growable: false);
+}
+
+/// Isolate entry point for perspective correction and source downscaling.
+Uint8List _warpPageInBackground(Uint8List bytes, List<List<double>> rawCorners) {
+  var source = imglib.decodeImage(bytes);
+  if (source == null) throw StateError('تعذر قراءة الصورة.');
+  var corners = rawCorners.map((p) => ScanPoint(p[0], p[1])).toList(growable: false);
+  if (source.width > 1600) {
+    final scale = 1600 / source.width;
+    source = imglib.copyResize(source, width: 1600);
+    corners = corners.map((p) => ScanPoint(p.x * scale, p.y * scale)).toList(growable: false);
+  }
+  final warped = OmrScannerService()._warp(source, corners);
+  return Uint8List.fromList(imglib.encodeJpg(warped, quality: 92));
+}
+
+/// Isolate entry point for local illumination normalization.
+Uint8List _normalizeEncodedPageInBackground(Uint8List bytes) {
+  final image = imglib.decodeImage(bytes);
+  if (image == null) throw StateError('تعذر تجهيز صورة الورقة للتصحيح.');
+  return OmrScannerService()._normalizeForLighting(image);
 }
