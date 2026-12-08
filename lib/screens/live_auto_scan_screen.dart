@@ -88,16 +88,11 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _lastCorners = corners;
       if (mounted) setState(() {
         _cornersFound = true;
-        _message = _stableFrames >= 5
-            ? 'ثبتت الزوايا الأربع — جارٍ الالتقاط تلقائياً'
-            : 'تم التعرف على الورقة — ثبات الصورة ${_stableFrames}/5';
+        _message = 'تم التعرف على الورقة — اضغط زر الالتقاط عندما تصبح الورقة واضحة وكاملة';
       });
-      if (_stableFrames >= 5 && _autoCaptureTimer == null) {
-        _scheduleAutomaticCapture(const Duration(milliseconds: 550));
-      } else if (_stableFrames < 5) {
-        _autoCaptureTimer?.cancel();
-        _autoCaptureTimer = null;
-      }
+      // Capture is deliberately manual: no timer can take a photo before
+      // the user confirms framing, focus and lighting. The still image gets
+      // its own corner detection before any answers are scored.
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
       _autoCaptureTimer?.cancel();
@@ -213,8 +208,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _captureAndAnalyze() async {
-    if (_capturing || _readout != null || _photo != null ||
-        _stableFrames < 5 || _lastCorners.length != 4) return;
+    if (_capturing || _readout != null || _photo != null) return;
     _capturing = true;
     XFile? capturedPhoto;
     _autoCaptureTimer?.cancel();
@@ -342,9 +336,21 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
                     ))),
                   )),
               ])),
-              Positioned(left: 18, right: 18, bottom: 24, child: Container(
-                padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.black.withOpacity(.72), borderRadius: BorderRadius.circular(14)),
-                child: Text(_message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 16)),
+              Positioned(left: 18, right: 18, bottom: 94, child: Container(
+                padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.black.withOpacity(.72), borderRadius: BorderRadius.circular(14)),
+                child: Text(_message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 15)),
+              )),
+              Positioned(left: 0, right: 0, bottom: 22, child: Center(
+                child: FilledButton.icon(
+                  onPressed: _capturing || _starting ? null : _captureAndAnalyze,
+                  icon: const Icon(Icons.camera_alt),
+                  label: Text(_capturing ? 'جارٍ التصوير والتصحيح…' : 'التقاط الورقة وتصحيحها'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    backgroundColor: Colors.green.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
               )),
             ]),
     );
