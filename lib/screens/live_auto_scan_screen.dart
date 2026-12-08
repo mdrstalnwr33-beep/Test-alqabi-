@@ -90,7 +90,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         _cornersFound = true;
         _message = _stableFrames >= 5
             ? 'ثبتت الزوايا الأربع — جارٍ الالتقاط تلقائياً'
-            : 'تم التعرف على الورقة — ثبّت الهاتف قليلاً';
+            : 'تم التعرف على الورقة — ثبات الصورة ${_stableFrames}/5';
       });
       if (_stableFrames >= 5 && _autoCaptureTimer == null) {
         _scheduleAutomaticCapture(const Duration(milliseconds: 550));
@@ -204,7 +204,10 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     if (a.length != 4 || b.length != 4) return false;
     for (var i = 0; i < 4; i++) {
       final dx = a[i].x - b[i].x, dy = a[i].y - b[i].y;
-      if (dx * dx + dy * dy > (width * width + height * height) * 0.0036) return false;
+      // Handheld preview frames naturally shift by several dozen pixels.
+      // Allow moderate movement while still rejecting large page/camera motion;
+      // the final still photo is independently re-detected before OMR reading.
+      if (dx * dx + dy * dy > (width * width + height * height) * 0.01) return false;
     }
     return true;
   }
