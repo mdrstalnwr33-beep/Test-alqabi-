@@ -76,7 +76,10 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _analyzeFrame(CameraImage frame) async {
-    if (_frameBusy || _capturing || ++_frameNumber % 2 != 0) return;
+    // Five preview analyses per second are sufficient for stable-corner detection;
+    // running connected-component detection on every other camera frame can
+    // starve the camera stream on mid-range Android devices.
+    if (_frameBusy || _capturing || ++_frameNumber % 6 != 0) return;
     _frameBusy = true;
     try {
       final corners = await _scanner.detectCorners(_grayFrameAsJpeg(frame));
