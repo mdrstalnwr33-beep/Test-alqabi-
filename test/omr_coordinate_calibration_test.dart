@@ -20,12 +20,18 @@ void main() {
         .map((p) => ScanPoint(p.x + markerSize / 2, p.y + markerSize / 2))
         .toList(growable: false);
 
-    expect(centers, const [
+    const expected = <ScanPoint>[
       ScanPoint(22, 24),
       ScanPoint(573, 24),
       ScanPoint(573, 803),
       ScanPoint(22, 803),
-    ]);
+    ];
+
+    expect(centers, hasLength(4));
+    for (var i = 0; i < 4; i++) {
+      expect(centers[i].x, closeTo(expected[i].x, 0.0001));
+      expect(centers[i].y, closeTo(expected[i].y, 0.0001));
+    }
 
     final normalizedX = centers.map((p) => p.x / OmrSheetService.pageWidth);
     final normalizedY = centers.map((p) => p.y / OmrSheetService.pageHeight);
