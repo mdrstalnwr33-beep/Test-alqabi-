@@ -460,18 +460,13 @@ class OmrScannerService {
   }
 
   imglib.Image _warp(imglib.Image source, List<ScanPoint> corners) {
-    // Warp back to the exact centers of the four markers printed on the PDF.
-    // The PDF markers are 14x14 squares positioned at (22,24), (573,24),
-    // (573,803), and (22,803). Corner detection returns each square's CENTER,
-    // so the warp destination must use the centers (add 7 points), not the
-    // top-left positions. The old 7-point origin error shifted every bubble
-    // sample and every red/green review ring away from the printed bubbles.
-    final markerCenterOffset = 7.0;
+    // Corner detection returns the marker centers (22,24), (573,24),
+    // (573,803), and (22,803). Use those exact page coordinates.
     final dst = <ScanPoint>[
-      ScanPoint((22 + markerCenterOffset) / OmrSheetService.pageWidth * outputWidth, (24 + markerCenterOffset) / OmrSheetService.pageHeight * outputHeight),
-      ScanPoint((573 + markerCenterOffset) / OmrSheetService.pageWidth * outputWidth, (24 + markerCenterOffset) / OmrSheetService.pageHeight * outputHeight),
-      ScanPoint((573 + markerCenterOffset) / OmrSheetService.pageWidth * outputWidth, (803 + markerCenterOffset) / OmrSheetService.pageHeight * outputHeight),
-      ScanPoint((22 + markerCenterOffset) / OmrSheetService.pageWidth * outputWidth, (803 + markerCenterOffset) / OmrSheetService.pageHeight * outputHeight),
+      ScanPoint(22 / OmrSheetService.pageWidth * outputWidth, 24 / OmrSheetService.pageHeight * outputHeight),
+      ScanPoint(573 / OmrSheetService.pageWidth * outputWidth, 24 / OmrSheetService.pageHeight * outputHeight),
+      ScanPoint(573 / OmrSheetService.pageWidth * outputWidth, 803 / OmrSheetService.pageHeight * outputHeight),
+      ScanPoint(22 / OmrSheetService.pageWidth * outputWidth, 803 / OmrSheetService.pageHeight * outputHeight),
     ];
     final h = _homography(dst, corners);
     final out = imglib.Image(width: outputWidth, height: outputHeight, numChannels: 3);
