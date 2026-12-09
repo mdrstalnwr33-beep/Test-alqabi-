@@ -306,10 +306,13 @@ class OmrScannerService {
       }
       final ranked = List<int>.generate(scores.length, (i) => i)
         ..sort((a, b) => scores[b].compareTo(scores[a]));
-      const weakThreshold = 0.12;
-      const filledThreshold = 0.38;
-      const minimumWinner = 0.42;
-      const winnerGap = 0.10;
+      // A photographed pencil/blue-black mark can be lighter than a scanned
+      // black fill. Keep a distinction between blank, weak and selected bubbles,
+      // while tolerating marks that do not cover the exact centre.
+      const weakThreshold = 0.10;
+      const filledThreshold = 0.28;
+      const minimumWinner = 0.34;
+      const winnerGap = 0.09;
       final filled = <int>[
         for (var i = 0; i < scores.length; i++)
           if (scores[i] >= filledThreshold) i,
@@ -596,14 +599,17 @@ class OmrScannerService {
   }
 
   double _darkRatio(Uint8List gray, int width, int height, int cx, int cy) {
-    const radius = 3;
+    // The printed bubble outline is outside this inner disk. A 7 px radius
+    // samples more of the filled area and tolerates small alignment errors.
+    const radius = 7;
+    const darkCutoff = 185;
     var dark = 0, total = 0;
     for (var y = -radius; y <= radius; y++) {
       for (var x = -radius; x <= radius; x++) {
         if (x * x + y * y > radius * radius) continue;
         final px = cx + x, py = cy + y;
         if (px < 0 || py < 0 || px >= width || py >= height) continue;
-        if (gray[py * width + px] < 165) dark++;
+        if (gray[py * width + px] < darkCutoff) dark++;
         total++;
       }
     }
