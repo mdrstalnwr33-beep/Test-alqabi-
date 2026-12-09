@@ -25,7 +25,6 @@ class LiveAutoScanScreen extends StatefulWidget {
 class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   final OmrScannerService _scanner = OmrScannerService();
   CameraController? _controller;
-  Timer? _autoCaptureTimer;
   bool _starting = true, _capturing = false, _frameBusy = false, _cornersFound = false, _flashEnabled = false;
   int _stableFrames = 0, _frameNumber = 0;
   int _lastFrameWidth = 0, _lastFrameHeight = 0;
@@ -95,21 +94,8 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       // its own corner detection before any answers are scored.
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
-      _autoCaptureTimer?.cancel();
-      _autoCaptureTimer = null;
       if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة وثبّت الهاتف حتى تثبت الزوايا الأربع'; });
     } finally { _frameBusy = false; }
-  }
-
-  void _scheduleAutomaticCapture(Duration delay) {
-    _autoCaptureTimer?.cancel();
-    _autoCaptureTimer = Timer(delay, () {
-      _autoCaptureTimer = null;
-      if (mounted && !_capturing && _readout == null && _photo == null &&
-          _stableFrames >= 5 && _lastCorners.length == 4) {
-        _captureAndAnalyze();
-      }
-    });
   }
 
   Future<OmrReadout> _readCapturedPhoto(XFile photo, {String? variantCodeOverride}) async {
@@ -244,8 +230,6 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     if (_capturing || _readout != null || _photo != null) return;
     _capturing = true;
     XFile? capturedPhoto;
-    _autoCaptureTimer?.cancel();
-    _autoCaptureTimer = null;
     try {
       final controller = _controller;
       if (controller == null || !controller.value.isInitialized) throw StateError('الكاميرا غير جاهزة.');
@@ -311,18 +295,16 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _retry() async {
-    _autoCaptureTimer?.cancel();
     setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _lastFrameWidth = 0; _lastFrameHeight = 0; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
     final c = _controller;
     if (c != null && c.value.isInitialized && !c.value.isStreamingImages) {
       await c.startImageStream(_analyzeFrame);
     }
-    // The frame analyzer will schedule capture only after five stable frames.
+    // Capture is manual; the user decides when framing and focus are ready.
   }
 
   @override
   void dispose() {
-    _autoCaptureTimer?.cancel();
     final c = _controller;
     if (c != null) {
       if (c.value.isStreamingImages) { c.stopImageStream().whenComplete(c.dispose); } else { c.dispose(); }
@@ -402,15 +384,21 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   );
 
   Widget _resultView(OmrReadout r) {
-    final correct = List<int>.generate(r.displayedMarkedOptions.length, (q) => q)
-      .where((q) => r.displayedMarkedOptions[q].length == 1 && q < r.variantAnswerKey.length && r.displayedMarkedOptions[q].first == r.variantAnswerKey[q]).length;
+    final correct = List<int>.generate(r.answers.length, (q) => q)
+        .where((q) => q < widget.exam.answerKey.length &&
+            r.answers[q] != null &&
+            r.answers[q] == widget.exam.answerKey[q])
+        .length;
     return SafeArea(
       top: false,
       bottom: true,
       child: Column(children: [
       Expanded(child: Center(child: AspectRatio(aspectRatio: OmrSheetService.pageWidth / OmrSheetService.pageHeight,
         child: Stack(fit: StackFit.expand, children: [
-          Image.memory(r.warpedImageBytes!, fit: BoxFit.fill),
+          if (r.warpedImageBytes != null)
+            Image.memory(r.warpedImageBytes!, fit: BoxFit.fill)
+          else
+            const Center(child: Text('تعذر عرض صورة الورقة المصححة.')),
           CustomPaint(painter: _BubbleMarkPainter(_marks(r))),
         ]),
       ))),
@@ -428,7 +416,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 12), child: Row(children: [
         Expanded(child: OutlinedButton.icon(onPressed: _retry, icon: const Icon(Icons.refresh), label: const Text('إعادة التصوير'))),
         const SizedBox(width: 10),
-        Expanded(child: FilledButton.icon(onPressed: () => Navigator.of(context).pop<LiveScanCapture>(LiveScanCapture(photo: _photo!, readout: r)), icon: const Icon(Icons.check), label: const Text('حفظ النتيجة'))),
+        Expanded(child: FilledButton.icon(onPressed: _photo == null ? null : () => Navigator.of(context).pop<LiveScanCapture>(LiveScanCapture(photo: _photo!, readout: r)), icon: const Icon(Icons.check), label: const Text('حفظ النتيجة'))),
       ])),
     ]),
     );
@@ -453,5 +441,12 @@ class _BubbleMarkPainter extends CustomPainter {
     }
   }
   @override
-  bool shouldRepaint(covariant _BubbleMarkPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _BubbleMarkPainter oldDelegate) {
+    if (oldDelegate.marks.length != marks.length) return true;
+    for (var i = 0; i < marks.length; i++) {
+      final a = marks[i], b = oldDelegate.marks[i];
+      if (a.x != b.x || a.y != b.y || a.color != b.color) return true;
+    }
+    return false;
+  }
 }
