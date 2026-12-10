@@ -178,12 +178,12 @@ class OmrSheetService {
         'حل فقرات الاختيار من متعدد', false, arabic)),
       pw.Positioned(left: 315, top: 214, child: _sectionLegend(
         'حل فقرات الصح والخطأ', true, arabic)),
-      // A dedicated, full-width name row gives handwriting and OCR a clean
-      // region that is separate from the school/exam metadata above.
+      // The name and model-code row is placed directly below the header. Keep
+      // the code large and isolated so the camera can read it reliably.
       pw.Positioned(
-        left: 28, right: 28, top: 178,
-        child: pw.Container(
-          height: 33,
+        left: 28, top: 178,
+        child: pw.SizedBox(width: 382, height: 36,
+          child: pw.Container(
           padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           alignment: pw.Alignment.center,
           decoration: pw.BoxDecoration(
@@ -192,9 +192,26 @@ class OmrSheetService {
             borderRadius: pw.BorderRadius.circular(4),
           ),
           child: _rtl(
-            'اسم الطالب: ${studentName.isEmpty ? '________________________________________________' : studentName}',
-            bold, 21, color: PdfColor.fromInt(0xFF8B0000),
+            'اسم الطالب: ${studentName.isEmpty ? '____________________________' : studentName}',
+            bold, 18, color: PdfColor.fromInt(0xFF8B0000),
           ),
+        )),
+      ),
+      pw.Positioned(
+        left: 420, top: 178,
+        child: pw.Container(
+          width: 147, height: 36,
+          padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          alignment: pw.Alignment.center,
+          decoration: pw.BoxDecoration(
+            color: PdfColors.white,
+            border: pw.Border.all(color: PdfColors.black, width: 1.2),
+            borderRadius: pw.BorderRadius.circular(4),
+          ),
+          child: pw.Column(mainAxisAlignment: pw.MainAxisAlignment.center, children: [
+            pw.Text('MODEL CODE', style: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold)),
+            pw.Text(variant?.code ?? 'BASE', style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold)),
+          ]),
         ),
       ),
       // Fixed calibration markers: same four page-corner positions as the printed reference form.

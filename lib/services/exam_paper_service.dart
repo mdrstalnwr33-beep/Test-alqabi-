@@ -99,15 +99,21 @@ class ExamPaperService {
         ),
         pw.SizedBox(height: 5),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-          pw.Text('CODE: ${variant?.code ?? 'BASE'}',
-            style: pw.TextStyle(font: font, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+          pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black, width: 1)),
+            child: pw.Column(children: [
+              pw.Text('MODEL CODE', style: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold)),
+              pw.Text(variant?.code ?? 'BASE', style: pw.TextStyle(fontSize: 17, fontWeight: pw.FontWeight.bold)),
+            ]),
+          ),
           pw.Directionality(
             textDirection: pw.TextDirection.rtl,
             child: pw.Text(
               ArabicReshaper.instance.reshape('اسم الطالب: ${studentName.isEmpty ? '________________' : studentName}'),
               style: pw.TextStyle(
                 font: font,
-                fontSize: 15,
+                fontSize: 18,
                 fontWeight: pw.FontWeight.bold,
                 color: PdfColor.fromInt(0xFF8B0000),
               ),

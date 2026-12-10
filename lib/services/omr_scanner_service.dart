@@ -411,11 +411,17 @@ class OmrScannerService {
   }
 
   Future<String> _readVariantCode(imglib.Image warped, {List<String> allowedCodes = const []}) async {
-    // Code sits in the lower-left footer. Use two overlapping crops and image
-    // preprocessing variants; tolerate blur/low contrast without accepting a
-    // code that is not present in the selected exam.
+    // New sheets print a large code in the top-right box beside the name.
+    // Keep the old footer crops as a compatibility fallback for old sheets.
     final crops = <imglib.Image>[];
-    for (final rect in const [(0, 1450, 760, 230), (20, 1500, 660, 165), (25, 1540, 560, 130)]) {
+    for (final rect in const [
+      (800, 330, 380, 130),
+      (760, 315, 420, 170),
+      (0, 330, 1190, 130),
+      (0, 1450, 760, 230),
+      (20, 1500, 660, 165),
+      (25, 1540, 560, 130),
+    ]) {
       final (left, top, width, height) = rect;
       if (warped.width < left + width || warped.height < top + height) continue;
       crops.add(imglib.grayscale(imglib.copyCrop(warped, x: left, y: top, width: width, height: height)));
@@ -436,8 +442,9 @@ class OmrScannerService {
               options: {'tessedit_pageseg_mode': mode,
                 'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:'},
             ));
+            if (raw.toUpperCase().contains('BASE')) return 'BASE';
             final text = _normalizeCodeText(raw);
-            if (text.contains('BASE')) return 'BASE';
+            if (text.contains('BA5E')) return 'BASE';
             final match = RegExp(r'Q[A-Z0-9]{4}[0-9]{2,3}').firstMatch(text);
             if (match != null) return _restoreCodeDash(match.group(0)!);
             final fuzzy = _closestRegisteredCode(text, allowedCodes);
@@ -520,13 +527,11 @@ class OmrScannerService {
       } finally { if (await dir.exists()) await dir.delete(recursive: true); }
     }
     try {
-      final rawName = await recognize(65, 350, 1060, 90, 'ara+eng', 'student-name');
+      // The new printed name box occupies the left side of the top row. Do
+      // not include the adjacent model-code box in the name OCR crop.
+      final rawName = await recognize(55, 345, 770, 105, 'ara+eng', 'student-name');
       final name = cleanStudentName(rawName);
-      final seat = await recognize(606, 334, 528, 52, 'ara+eng', 'seat-number');
-      final digits = seat.replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
-          .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
-          .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9');
-      return (isLikelyStudentName(name) ? name : '', RegExp(r'\d+').firstMatch(digits)?.group(0) ?? '');
+      return (isLikelyStudentName(name) ? name : '', '');
     } catch (_) { return ('', ''); }
   }
 
