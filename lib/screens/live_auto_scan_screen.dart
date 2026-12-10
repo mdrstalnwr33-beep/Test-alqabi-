@@ -25,9 +25,7 @@ class LiveAutoScanScreen extends StatefulWidget {
 class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   final OmrScannerService _scanner = OmrScannerService();
   CameraController? _controller;
-  Timer? _autoCaptureTimer;
   bool _starting = true, _capturing = false, _frameBusy = false, _cornersFound = false, _flashEnabled = false;
-  int _automaticAttempts = 0;
   int _stableFrames = 0, _frameNumber = 0;
   int _lastFrameWidth = 0, _lastFrameHeight = 0;
   List<ScanPoint> _lastCorners = const [];
@@ -49,7 +47,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _controller = controller;
       await controller.startImageStream(_analyzeFrame);
       if (mounted) {
-        setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
+        setState(() { _starting = false; _message = 'وجّه الورقة كاملة وثبّت الهاتف ثم اضغط زر الالتقاط'; });
       }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
@@ -86,29 +84,12 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       _lastCorners = corners;
       if (mounted) setState(() {
         _cornersFound = true;
-        _message = 'تم التعرف على الورقة — جارٍ الالتقاط تلقائياً';
+        _message = 'تم التعرف على الورقة — اضغط زر الالتقاط لبدء القراءة الآلية';
       });
-      // Automatic capture is gated by stable page markers, not by elapsed
-      // time. This prevents photographing the room or a partly framed sheet.
-      if (_stableFrames >= 3 && _autoCaptureTimer == null) {
-        _scheduleAutomaticCapture(const Duration(milliseconds: 700));
-      }
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
-      _autoCaptureTimer?.cancel();
-      _autoCaptureTimer = null;
       if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة وثبّت الهاتف حتى تثبت الزوايا الأربع'; });
     } finally { _frameBusy = false; }
-  }
-
-  void _scheduleAutomaticCapture(Duration delay) {
-    _autoCaptureTimer?.cancel();
-    _autoCaptureTimer = Timer(delay, () {
-      _autoCaptureTimer = null;
-      if (mounted && !_capturing && _readout == null && _photo == null && _stableFrames >= 3) {
-        _captureAndAnalyze();
-      }
-    });
   }
 
   Future<OmrReadout> _readCapturedPhoto(XFile photo, {String? variantCodeOverride}) async {
@@ -234,29 +215,9 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       if (mounted) setState(() { _photo = capturedPhoto; _message = 'تم التقاط الصورة — جارٍ قراءة الإجابات…'; });
       final readout = await _readCapturedPhoto(capturedPhoto);
       if (!mounted) return;
-      setState(() { _readout = readout; _capturing = false; _automaticAttempts = 0; _message = 'اكتملت القراءة — الأخضر صحيح والأحمر خاطئ'; });
+      setState(() { _readout = readout; _capturing = false; _message = 'اكتملت القراءة — الأخضر صحيح والأحمر خاطئ'; });
     } catch (e) {
       if (!mounted) return;
-      final text = e.toString();
-      final needsManualCode = text.contains('كود النموذج') || text.contains('كود الورقة');
-      if (!needsManualCode && capturedPhoto != null && _automaticAttempts < 3) {
-        _automaticAttempts++;
-        setState(() {
-          _photo = null;
-          _readout = null;
-          _capturing = false;
-          _stableFrames = 0;
-          _lastCorners = const [];
-          _cornersFound = false;
-          _message = 'لم تكتمل قراءة الورقة — سيُعاد الالتقاط تلقائياً';
-        });
-        final retryController = _controller;
-        if (retryController != null && retryController.value.isInitialized &&
-            !retryController.value.isStreamingImages) {
-          await retryController.startImageStream(_analyzeFrame);
-        }
-        return;
-      }
       // Keep the captured photo when the code needs manual confirmation or
       // when automatic retries have been exhausted.
       setState(() {
@@ -308,8 +269,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<void> _retry() async {
-    _autoCaptureTimer?.cancel();
-    setState(() { _photo = null; _readout = null; _capturing = false; _automaticAttempts = 0; _stableFrames = 0; _lastCorners = const []; _lastFrameWidth = 0; _lastFrameHeight = 0; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
+    setState(() { _photo = null; _readout = null; _capturing = false; _stableFrames = 0; _lastCorners = const []; _lastFrameWidth = 0; _lastFrameHeight = 0; _message = 'وجّه الكاميرا نحو ورقة الإجابة كاملة'; });
     final c = _controller;
     if (c != null && c.value.isInitialized && !c.value.isStreamingImages) {
       await c.startImageStream(_analyzeFrame);
@@ -318,7 +278,6 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
 
   @override
   void dispose() {
-    _autoCaptureTimer?.cancel();
     final c = _controller;
     if (c != null) {
       if (c.value.isStreamingImages) { c.stopImageStream().whenComplete(c.dispose); } else { c.dispose(); }
