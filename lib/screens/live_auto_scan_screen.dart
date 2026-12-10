@@ -50,7 +50,6 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       await controller.startImageStream(_analyzeFrame);
       if (mounted) {
         setState(() { _starting = false; _message = 'ضع الورقة كاملة أمام الكاميرا — سيتم الالتقاط تلقائياً'; });
-        _scheduleAutomaticCapture(const Duration(milliseconds: 1800));
       }
     } catch (e) {
       if (mounted) setState(() { _starting = false; _message = 'تعذر تشغيل الكاميرا: $e'; });
@@ -89,8 +88,15 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         _cornersFound = true;
         _message = 'تم التعرف على الورقة — جارٍ الالتقاط تلقائياً';
       });
+      // Automatic capture is gated by stable page markers, not by elapsed
+      // time. This prevents photographing the room or a partly framed sheet.
+      if (_stableFrames >= 3 && _autoCaptureTimer == null) {
+        _scheduleAutomaticCapture(const Duration(milliseconds: 700));
+      }
     } catch (_) {
       _stableFrames = 0; _lastCorners = const [];
+      _autoCaptureTimer?.cancel();
+      _autoCaptureTimer = null;
       if (mounted && _cornersFound) setState(() { _cornersFound = false; _message = 'أظهر الورقة كاملة وثبّت الهاتف حتى تثبت الزوايا الأربع'; });
     } finally { _frameBusy = false; }
   }
@@ -99,7 +105,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     _autoCaptureTimer?.cancel();
     _autoCaptureTimer = Timer(delay, () {
       _autoCaptureTimer = null;
-      if (mounted && !_capturing && _readout == null && _photo == null) {
+      if (mounted && !_capturing && _readout == null && _photo == null && _stableFrames >= 3) {
         _captureAndAnalyze();
       }
     });
@@ -249,7 +255,6 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
             !retryController.value.isStreamingImages) {
           await retryController.startImageStream(_analyzeFrame);
         }
-        _scheduleAutomaticCapture(const Duration(milliseconds: 1200));
         return;
       }
       // Keep the captured photo when the code needs manual confirmation or
@@ -309,7 +314,6 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     if (c != null && c.value.isInitialized && !c.value.isStreamingImages) {
       await c.startImageStream(_analyzeFrame);
     }
-    _scheduleAutomaticCapture(const Duration(milliseconds: 1200));
   }
 
   @override
