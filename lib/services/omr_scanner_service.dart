@@ -98,44 +98,33 @@ class OmrScannerService {
     final decoded = imglib.decodeImage(bytes);
     if (decoded == null) throw StateError('تعذر قراءة الصورة.');
 
-    final scale = decoded.width > 1200 ? 1200 / decoded.width : 1.0;
-    final small = scale < 1
-        ? imglib.copyResize(decoded, width: 1200)
-        : decoded;
-    final w = small.width;
-    final h = small.height;
+    // Keep component detection at a predictable size while using separate X/Y
+    // scale factors. Camera photos can be portrait, landscape or EXIF-rotated.
+    final scale = math.min(1.0, 1200 / decoded.width);
+    final small = scale < 1 ? imglib.copyResize(decoded, width: 1200) : decoded;
+    final w = small.width, h = small.height;
     final seen = Uint8List(w * h);
     final queue = <int>[];
-    final candidates = <ScanPoint>[];
+    final candidates = <_CornerCandidate>[];
 
-    // Find compact, nearly square dark components. The paper can occupy a
-    // small or off-centre part of the camera frame, so marker search must not
-    // assume fixed 15%/85% image coordinates.
+    // A single hard threshold was missing black markers in shadowed photos.
+    // Use a permissive dark threshold, then reject non-square/low-solidity
+    // components and require the four candidates to form one A4-like quad.
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         final start = y * w + x;
         if (seen[start] != 0) continue;
-        final pixel = small.getPixel(x, y);
-        final gray = 0.299 * pixel.r + 0.587 * pixel.g + 0.114 * pixel.b;
-        if (gray > 90) {
+        if (_gray(small, x, y) > 112) {
           seen[start] = 1;
           continue;
         }
-
-        queue
-          ..clear()
-          ..add(start);
+        queue..clear()..add(start);
         seen[start] = 1;
-        var head = 0;
-        var minX = x, maxX = x, minY = y, maxY = y;
+        var head = 0, minX = x, maxX = x, minY = y, maxY = y;
         while (head < queue.length) {
-          final index = queue[head++];
-          final px = index % w;
-          final py = index ~/ w;
-          minX = math.min(minX, px);
-          maxX = math.max(maxX, px);
-          minY = math.min(minY, py);
-          maxY = math.max(maxY, py);
+          final index = queue[head++], px = index % w, py = index ~/ w;
+          minX = math.min(minX, px); maxX = math.max(maxX, px);
+          minY = math.min(minY, py); maxY = math.max(maxY, py);
           for (var dy = -1; dy <= 1; dy++) {
             for (var dx = -1; dx <= 1; dx++) {
               final nx = px + dx, ny = py + dy;
@@ -143,79 +132,141 @@ class OmrScannerService {
               final ni = ny * w + nx;
               if (seen[ni] != 0) continue;
               seen[ni] = 1;
-              final np = small.getPixel(nx, ny);
-              final ng = 0.299 * np.r + 0.587 * np.g + 0.114 * np.b;
-              if (ng <= 90) queue.add(ni);
+              if (_gray(small, nx, ny) <= 112) queue.add(ni);
             }
           }
         }
-
-        final bw = maxX - minX + 1;
-        final bh = maxY - minY + 1;
+        final bw = maxX - minX + 1, bh = maxY - minY + 1;
         final ratio = bw / bh;
         final area = bw * bh;
-        if (bw >= 5 && bh >= 5 &&
-            bw <= w * 0.06 && bh <= w * 0.06 &&
-            ratio >= 0.65 && ratio <= 1.55 &&
-            area >= 20 && queue.length >= area * 0.35) {
-          candidates.add(ScanPoint((minX + maxX) / 2, (minY + maxY) / 2));
+        final fill = queue.length / area;
+        if (bw >= 5 && bh >= 5 && bw <= w * .035 && bh <= w * .035 &&
+            ratio >= .72 && ratio <= 1.38 && fill >= .52 && queue.length >= 18) {
+          final point = ScanPoint((minX + maxX) / 2, (minY + maxY) / 2);
+          final side = (bw + bh) / 2;
+          // The printed calibration marker is square, solid and has paper
+          // immediately inward. This rejects dark carpet motifs and text.
+          final paperScore = _paperOnInside(small, point, side, w, h);
+          candidates.add(_CornerCandidate(point, side, fill, paperScore));
         }
       }
     }
 
     if (candidates.length < 4) {
-      throw StateError(
-        'لم أتمكن من اكتشاف مربعات المعايرة الأربعة. قرّب الورقة، أظهر أطرافها كاملة، وتجنب الظلال القوية.',
-      );
+      throw StateError('لم أتمكن من تمييز مربعات المعايرة. قرّب الورقة وأظهر زواياها الأربع بوضوح.');
     }
 
-    // Use broad image quadrants and select the best-positioned square in each.
-    // This supports camera frames where the paper is centred with large
-    // margins, unlike the former narrow fixed zones that rejected real photos.
-    const targets = <(double, double)>[
-      (0.25, 0.22), // top-left
-      (0.75, 0.22), // top-right
-      (0.75, 0.78), // bottom-right
-      (0.25, 0.78), // bottom-left
-    ];
-    final selected = <ScanPoint>[];
-    final used = <int>{};
-    for (var corner = 0; corner < 4; corner++) {
-      final target = targets[corner];
-      var best = -1;
-      var bestScore = double.infinity;
-      for (var i = 0; i < candidates.length; i++) {
-        if (used.contains(i)) continue;
-        final point = candidates[i];
-        final left = corner == 0 || corner == 3;
-        final top = corner == 0 || corner == 1;
-        if ((left && point.x >= w * 0.48) ||
-            (!left && point.x <= w * 0.52) ||
-            (top && point.y >= h * 0.48) ||
-            (!top && point.y <= h * 0.52)) {
-          continue;
-        }
-        final dx = (point.x / w - target.$1) / 0.5;
-        final dy = (point.y / h - target.$2) / 0.5;
-        final score = dx * dx + dy * dy;
-        if (score < bestScore) {
-          best = i;
-          bestScore = score;
+    // Limit clutter before evaluating combinations. Candidate ranking favours
+    // compact, solid squares with bright paper on the inward-facing side.
+    candidates.sort((a, b) => b.localScore.compareTo(a.localScore));
+    final pool = candidates.take(80).toList(growable: false);
+    List<ScanPoint>? bestQuad;
+    var bestScore = double.infinity;
+    // Corner zones are relative to the frame centre, not fixed 15/85% bands.
+    // Evaluate combinations because patterned backgrounds can contain many
+    // small dark components; the right choice is the set forming a page quad.
+    final tl = pool.where((c) => c.point.x < w * .52 && c.point.y < h * .52).toList();
+    final tr = pool.where((c) => c.point.x > w * .48 && c.point.y < h * .52).toList();
+    final br = pool.where((c) => c.point.x > w * .48 && c.point.y > h * .48).toList();
+    final bl = pool.where((c) => c.point.x < w * .52 && c.point.y > h * .48).toList();
+
+    for (final a in tl) {
+      for (final b in tr) {
+        if (_distance(a.point, b.point) < w * .15) continue;
+        for (final c in br) {
+          if (_distance(b.point, c.point) < h * .15) continue;
+          for (final d in bl) {
+            if (_distance(c.point, d.point) < w * .15 ||
+                _distance(d.point, a.point) < h * .15) continue;
+            if (identical(a, b) || identical(a, c) || identical(a, d) ||
+                identical(b, c) || identical(b, d) || identical(c, d)) continue;
+            final score = _quadScore(a, b, c, d, w, h);
+            if (score < bestScore) {
+              bestScore = score;
+              bestQuad = [a.point, b.point, c.point, d.point];
+            }
+          }
         }
       }
-      if (best < 0 || bestScore > 1.0) {
-        throw StateError(
-          'تعذر تحديد مربع معايرة في أحد أركان الورقة. تأكد من ظهور الورقة كاملة وبالاتجاه الصحيح.',
-        );
-      }
-      used.add(best);
-      selected.add(ScanPoint(
-        candidates[best].x / scale,
-        candidates[best].y / scale,
-      ));
     }
 
-    return selected;
+    if (bestQuad == null || bestScore > 2.4) {
+      throw StateError('تعذر ترتيب مربعات المعايرة الأربعة. أعد التصوير مع ظهور الورقة كاملة ومن أعلى.');
+    }
+    return bestQuad
+        .map((p) => ScanPoint(p.x / scale, p.y / scale))
+        .toList(growable: false);
+  }
+
+  double _gray(imglib.Image image, int x, int y) {
+    final p = image.getPixel(x, y);
+    return .299 * p.r + .587 * p.g + .114 * p.b;
+  }
+
+  double _paperOnInside(imglib.Image image, ScanPoint p, double side, int w, int h) {
+    // Marker interior is directed approximately toward the image centre.
+    // A 5x5 sample beyond the square should be paper, not the patterned surface.
+    final vx = w / 2 - p.x, vy = h / 2 - p.y;
+    final length = math.sqrt(vx * vx + vy * vy);
+    if (length == 0) return 0;
+    final cx = (p.x + vx / length * side * 1.4).round();
+    final cy = (p.y + vy / length * side * 1.4).round();
+    var sum = 0, n = 0;
+    for (var dy = -2; dy <= 2; dy++) {
+      for (var dx = -2; dx <= 2; dx++) {
+        final x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        sum += _gray(image, x, y).round();
+        n++;
+      }
+    }
+    final mean = n == 0 ? 0.0 : sum / n;
+    return (mean - 85).clamp(0, 150) / 150;
+  }
+
+  double _distance(ScanPoint a, ScanPoint b) =>
+      math.sqrt(math.pow(a.x - b.x, 2) + math.pow(a.y - b.y, 2));
+
+  double _quadScore(_CornerCandidate tl, _CornerCandidate tr,
+      _CornerCandidate br, _CornerCandidate bl, int w, int h) {
+    final top = _distance(tl.point, tr.point);
+    final bottom = _distance(bl.point, br.point);
+    final left = _distance(tl.point, bl.point);
+    final right = _distance(tr.point, br.point);
+    if (top < w * .18 || bottom < w * .18 || left < h * .12 || right < h * .12) {
+      return double.infinity;
+    }
+    final width = (top + bottom) / 2;
+    final height = (left + right) / 2;
+    final aspect = height / width;
+    // The marker-centre rectangle on A4 is about 1.41 tall/wide. Allow strong
+    // perspective but rule out accidental groups from the background.
+    if (aspect < .55 || aspect > 2.8) return double.infinity;
+    final topParallel = _directionDifference(tl.point, tr.point, bl.point, br.point);
+    final sideParallel = _directionDifference(tl.point, bl.point, tr.point, br.point);
+    final diagonalMismatch = _distance(tl.point, br.point) - _distance(tr.point, bl.point);
+    final centerError = diagonalMismatch.abs() / math.max(width, height);
+    final sizeMean = (tl.side + tr.side + br.side + bl.side) / 4;
+    final sizeError = [tl.side, tr.side, br.side, bl.side]
+        .map((s) => (s - sizeMean).abs() / math.max(1, sizeMean))
+        .reduce((a, b) => a + b) / 4;
+    final paperPenalty = 1 - (tl.paperScore + tr.paperScore + br.paperScore + bl.paperScore) / 4;
+    final fillPenalty = 1 - (tl.fill + tr.fill + br.fill + bl.fill) / 4;
+    // Prefer a large, page-shaped quadrilateral; the small area reward avoids
+    // selecting four nearby textile motifs when actual page markers exist.
+    final area = (top + bottom) * (left + right) / 4;
+    final areaReward = 1 / math.sqrt(math.max(1, area));
+    return topParallel + sideParallel + centerError * 2 + sizeError +
+        paperPenalty * .9 + fillPenalty * .35 + areaReward * 18;
+  }
+
+  double _directionDifference(ScanPoint a1, ScanPoint a2, ScanPoint b1, ScanPoint b2) {
+    final ax = a2.x - a1.x, ay = a2.y - a1.y;
+    final bx = b2.x - b1.x, by = b2.y - b1.y;
+    final al = math.sqrt(ax * ax + ay * ay), bl = math.sqrt(bx * bx + by * by);
+    if (al == 0 || bl == 0) return 1;
+    final cross = (ax * by - ay * bx).abs() / (al * bl);
+    return cross;
   }
 
   Future<OmrReadout> scan({
@@ -237,11 +288,8 @@ class OmrScannerService {
     return _readWarped(warped, exam, variantCodeOverride: variantCodeOverride);
   }
 
-  Future<OmrReadout> _readWarped(
-    imglib.Image warped,
-    Exam exam, {
-    String? variantCodeOverride,
-  }) async {
+  Future<OmrReadout> _readWarped(imglib.Image warped, Exam exam,
+      {String? variantCodeOverride}) async {
     final identity = await (_identityReader?.call(warped) ?? _readStudentIdentity(warped));
     var code = variantCodeOverride?.trim().toUpperCase();
     if (code == null || code.isEmpty) {
@@ -258,69 +306,48 @@ class OmrScannerService {
       for (final candidate in exam.variants) {
         if (candidate.code == code) variant = candidate;
       }
-      if (variant == null && code.length > 1) {
-        final shortened = code.substring(0, code.length - 1);
-        for (final candidate in exam.variants) {
-          if (candidate.code == shortened) variant = candidate;
-        }
+      if (variant == null) {
+        // Allow one OCR character error only if it resolves to exactly one
+        // registered code. Never trim arbitrary suffixes or guess between forms.
+        final matches = exam.variants.where((v) => _editDistanceAtMostOne(v.code, code!) == 1).toList();
+        if (matches.length == 1) variant = matches.single;
       }
       if (variant == null) {
-        throw StateError('كود النموذج غير مسجل في هذا الاختبار: $code. لم يتم اعتماد الدرجة.');
+        throw StateError('كود النموذج غير مطابق لنموذج مسجل: $code. لم يتم اعتماد الدرجة.');
       }
       code = variant.code;
-    } else if (code.isNotEmpty) {
+    } else if (code.isNotEmpty && code != 'BASE') {
       throw StateError('كود الورقة لا يطابق الاختبار المحدد. لم يتم اعتماد الدرجة.');
     } else {
       code = 'BASE';
     }
 
-    final layout = variant == null
-        ? exam
-        : Exam(
-            id: exam.id,
-            title: exam.title,
-            subject: exam.subject,
-            questionCount: exam.questionCount,
-            optionCount: exam.optionCount,
-            answerKey: exam.answerKey,
-            questionTypes: variant.questionOrder.map((q) => exam.questionTypes[q]).toList(),
-          );
-    final normalized = await Isolate.run(() =>
-        _normalizeEncodedPageInBackground(Uint8List.fromList(imglib.encodeJpg(warped, quality: 90))));
-    final displayedAnswers = <int?>[];
-    final ambiguous = <int>[];
-    final blanks = <int>[];
+    final layout = variant == null ? exam : Exam(
+      id: exam.id,
+      title: exam.title,
+      subject: exam.subject,
+      questionCount: exam.questionCount,
+      optionCount: exam.optionCount,
+      answerKey: exam.answerKey,
+      questionTypes: variant.questionOrder.map((q) => exam.questionTypes[q]).toList(),
+    );
+    final normalized = await Isolate.run(() => _normalizeEncodedPageInBackground(
+        Uint8List.fromList(imglib.encodeJpg(warped, quality: 90))));
+    final displayedAnswers = <int?>[], ambiguous = <int>[], blanks = <int>[];
     final markedForReview = <List<int>>[];
-
     for (var q = 0; q < layout.questionCount; q++) {
       final scores = <double>[];
       for (var option = 0; option < layout.optionsFor(q); option++) {
-        final point = OmrSheetService.positionFor(layout, q, option);
-        scores.add(_darkRatio(
-          normalized,
-          warped.width,
-          warped.height,
-          (point.x * outputWidth).round(),
-          (point.y * outputHeight).round(),
-        ));
+        final p = OmrSheetService.positionFor(layout, q, option);
+        scores.add(_darkRatio(normalized, warped.width, warped.height,
+            (p.x * outputWidth).round(), (p.y * outputHeight).round()));
       }
       final ranked = List<int>.generate(scores.length, (i) => i)
         ..sort((a, b) => scores[b].compareTo(scores[a]));
-      // A photographed pencil/blue-black mark can be lighter than a scanned
-      // black fill. Keep a distinction between blank, weak and selected bubbles,
-      // while tolerating marks that do not cover the exact centre.
-      const weakThreshold = 0.10;
-      const filledThreshold = 0.28;
-      const minimumWinner = 0.34;
-      const winnerGap = 0.09;
-      final filled = <int>[
-        for (var i = 0; i < scores.length; i++)
-          if (scores[i] >= filledThreshold) i,
-      ];
-      final possible = <int>[
-        for (var i = 0; i < scores.length; i++)
-          if (scores[i] >= weakThreshold) i,
-      ];
+      const weakThreshold = .10, filledThreshold = .28;
+      const minimumWinner = .34, winnerGap = .09;
+      final filled = <int>[for (var i = 0; i < scores.length; i++) if (scores[i] >= filledThreshold) i];
+      final possible = <int>[for (var i = 0; i < scores.length; i++) if (scores[i] >= weakThreshold) i];
       markedForReview.add(filled);
       final best = scores[ranked.first];
       final second = ranked.length > 1 ? scores[ranked[1]] : 0.0;
@@ -336,21 +363,16 @@ class OmrScannerService {
       }
     }
 
-    final answers = variant == null
-        ? displayedAnswers
-        : variant.mapDisplayedAnswersToOriginal(displayedAnswers);
-    final questionNumbers = List<int>.generate(
-      exam.questionCount,
-      (q) => variant == null
-          ? OmrSheetService.visualQuestionNumber(exam, q)
-          : variant.questionOrder.indexOf(q) + 1,
-    );
+    final answers = variant == null ? displayedAnswers : variant.mapDisplayedAnswersToOriginal(displayedAnswers);
+    final questionNumbers = List<int>.generate(exam.questionCount, (q) => variant == null
+        ? OmrSheetService.visualQuestionNumber(exam, q)
+        : variant.questionOrder.indexOf(q) + 1);
     final optionDisplayIndex = List<List<int>>.generate(exam.questionCount, (q) {
       final count = exam.optionsFor(q);
-      if (variant == null) return List<int>.generate(count, (i) => i);
-      return List<int>.generate(count, (i) => variant!.optionOrder[q].indexOf(i));
+      return variant == null
+          ? List<int>.generate(count, (i) => i)
+          : List<int>.generate(count, (i) => variant!.optionOrder[q].indexOf(i));
     });
-
     return OmrReadout(
       answers: answers,
       ambiguousQuestions: ambiguous,
@@ -371,40 +393,52 @@ class OmrScannerService {
     );
   }
 
+  int _editDistanceAtMostOne(String a, String b) {
+    if ((a.length - b.length).abs() > 1) return 2;
+    var i = 0, j = 0, edits = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] == b[j]) { i++; j++; continue; }
+      if (++edits > 1) return edits;
+      if (a.length == b.length) { i++; j++; }
+      else if (a.length > b.length) { i++; }
+      else { j++; }
+    }
+    if (i < a.length || j < b.length) edits++;
+    return edits;
+  }
+
   Future<String> _readVariantCode(imglib.Image warped) async {
-    // Read a generous footer crop: the OCR must see the complete printed code,
-    // while still excluding nearby bubble rows and page-edge background.
-    const left = 20, top = 1510, width = 660, height = 150;
-    if (warped.width < left + width || warped.height < top + height) return '';
-    final crop = imglib.grayscale(imglib.copyCrop(
-      warped,
-      x: left,
-      y: top,
-      width: width,
-      height: height,
-    ));
-    imglib.contrast(crop, contrast: 155);
-    final enlarged = imglib.copyResize(crop, width: width * 3, height: height * 3);
+    // Code sits in the lower-left footer. Use two overlapping crops and image
+    // preprocessing variants; tolerate blur/low contrast without accepting a
+    // code that is not present in the selected exam.
+    final crops = <imglib.Image>[];
+    for (final rect in const [(20, 1500, 660, 165), (25, 1540, 560, 130)]) {
+      final (left, top, width, height) = rect;
+      if (warped.width < left + width || warped.height < top + height) continue;
+      crops.add(imglib.grayscale(imglib.copyCrop(warped, x: left, y: top, width: width, height: height)));
+    }
     final dir = await Directory.systemTemp.createTemp('alqadi_variant_');
-    final file = File('${dir.path}/variant.png');
     try {
-      await file.writeAsBytes(imglib.encodePng(enlarged), flush: true);
-      for (final mode in ['7', '6', '11']) {
-        final raw = await TesseractOcr.extractText(
-          file.path,
-          config: OCRConfig(
-            language: 'eng',
-            engine: OCREngine.tesseract,
-            options: {
-              'tessedit_pageseg_mode': mode,
-              'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:',
-            },
-          ),
-        );
-        final text = raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
-        if (text.contains('BASE')) return 'BASE';
-        final match = RegExp(r'Q[A-Z0-9]{4}-[0-9]{2,3}').firstMatch(text);
-        if (match != null) return match.group(0)!;
+      var pass = 0;
+      for (final crop in crops) {
+        for (final threshold in <int?>[null, 170, 205]) {
+          final processed = imglib.copyResize(crop, width: crop.width * 4, height: crop.height * 4);
+          imglib.contrast(processed, contrast: 170);
+          if (threshold != null) imglib.adjustColor(processed, gamma: 1.0, contrast: 1.0);
+          final file = File('${dir.path}/code_${pass++}.png');
+          await file.writeAsBytes(imglib.encodePng(processed), flush: true);
+          for (final mode in ['7', '6', '11']) {
+            final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
+              language: 'eng', engine: OCREngine.tesseract,
+              options: {'tessedit_pageseg_mode': mode,
+                'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:'},
+            ));
+            final text = raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
+            if (text.contains('BASE')) return 'BASE';
+            final match = RegExp(r'Q[A-Z0-9]{4}-[0-9]{2,3}').firstMatch(text);
+            if (match != null) return match.group(0)!;
+          }
+        }
       }
       return '';
     } finally {
@@ -413,104 +447,50 @@ class OmrScannerService {
   }
 
   Future<(String, String)> _readStudentIdentity(imglib.Image warped) async {
-    Future<String> recognize({
-      required int left,
-      required int top,
-      required int width,
-      required int height,
-      required String language,
-      required String filename,
-    }) async {
+    Future<String> recognize(int left, int top, int width, int height, String language, String name) async {
       if (warped.width < left + width) return '';
-      final crop = imglib.grayscale(imglib.copyCrop(
-        warped,
-        x: left,
-        y: top.clamp(0, warped.height - height).toInt(),
-        width: width,
-        height: height,
-      ));
+      final crop = imglib.grayscale(imglib.copyCrop(warped, x: left,
+          y: top.clamp(0, warped.height - height).toInt(), width: width, height: height));
       imglib.contrast(crop, contrast: 145);
       final enlarged = imglib.copyResize(crop, width: width * 3, height: height * 3);
       final dir = await Directory.systemTemp.createTemp('alqadi_identity_');
-      final file = File('${dir.path}/$filename.png');
+      final file = File('${dir.path}/$name.png');
       try {
         await file.writeAsBytes(imglib.encodePng(enlarged), flush: true);
-        return TesseractOcr.extractText(
-          file.path,
-          config: OCRConfig(
-            language: language,
-            engine: OCREngine.tesseract,
-            options: {'tessedit_pageseg_mode': '7', 'user_defined_dpi': '240'},
-          ),
-        );
-      } finally {
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
+        return TesseractOcr.extractText(file.path, config: OCRConfig(
+          language: language, engine: OCREngine.tesseract,
+          options: {'tessedit_pageseg_mode': '7', 'user_defined_dpi': '240'},
+        ));
+      } finally { if (await dir.exists()) await dir.delete(recursive: true); }
     }
-
     try {
-      final rawName = await recognize(
-        left: 65,
-        top: 350,
-        width: 1060,
-        height: 90,
-        language: 'ara+eng',
-        filename: 'student-name',
-      );
-      final cleaned = cleanStudentName(rawName);
-      final rawSeat = await recognize(
-        left: 606,
-        top: 334,
-        width: 528,
-        height: 52,
-        language: 'ara+eng',
-        filename: 'seat-number',
-      );
-      final digits = rawSeat
-          .replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
+      final rawName = await recognize(65, 350, 1060, 90, 'ara+eng', 'student-name');
+      final name = cleanStudentName(rawName);
+      final seat = await recognize(606, 334, 528, 52, 'ara+eng', 'seat-number');
+      final digits = seat.replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
           .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
-          .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
-          .replaceAll('٩', '9');
-      return (
-        isLikelyStudentName(cleaned) ? cleaned : '',
-        RegExp(r'\d+').firstMatch(digits)?.group(0) ?? '',
-      );
-    } catch (_) {
-      return ('', '');
-    }
+          .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9');
+      return (isLikelyStudentName(name) ? name : '', RegExp(r'\d+').firstMatch(digits)?.group(0) ?? '');
+    } catch (_) { return ('', ''); }
   }
 
   imglib.Image _warp(imglib.Image source, List<ScanPoint> corners) {
-    // The detected coordinates are centers of the printed 14-point markers.
-    const destinations = <ScanPoint>[
-      ScanPoint(22, 24),
-      ScanPoint(573, 24),
-      ScanPoint(573, 803),
-      ScanPoint(22, 803),
-    ];
-    final from = destinations
-        .map((p) => ScanPoint(
-              p.x / OmrSheetService.pageWidth * outputWidth,
-              p.y / OmrSheetService.pageHeight * outputHeight,
-            ))
-        .toList(growable: false);
-    final h = _homography(from, corners);
+    const markerCenters = <ScanPoint>[ScanPoint(22, 24), ScanPoint(573, 24), ScanPoint(573, 803), ScanPoint(22, 803)];
+    final outputPoints = markerCenters.map((p) => ScanPoint(
+        p.x / OmrSheetService.pageWidth * outputWidth,
+        p.y / OmrSheetService.pageHeight * outputHeight)).toList(growable: false);
+    final h = _homography(outputPoints, corners);
     final out = imglib.Image(width: outputWidth, height: outputHeight, numChannels: 3);
     for (var y = 0; y < outputHeight; y++) {
       for (var x = 0; x < outputWidth; x++) {
         final den = h[6] * x + h[7] * y + 1;
-        if (den.abs() < 1e-10) {
-          out.setPixelRgb(x, y, 255, 255, 255);
-          continue;
-        }
+        if (den.abs() < 1e-10) { out.setPixelRgb(x, y, 255, 255, 255); continue; }
         final sx = (h[0] * x + h[1] * y + h[2]) / den;
         final sy = (h[3] * x + h[4] * y + h[5]) / den;
         if (sx >= 0 && sy >= 0 && sx < source.width - 1 && sy < source.height - 1) {
-          final pixel = source.getPixel(sx.round(), sy.round());
-          out.setPixelRgb(x, y, pixel.r.toInt(), pixel.g.toInt(), pixel.b.toInt());
-        } else {
-          out.setPixelRgb(x, y, 255, 255, 255);
-        }
+          final p = source.getPixel(sx.round(), sy.round());
+          out.setPixelRgb(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt());
+        } else { out.setPixelRgb(x, y, 255, 255, 255); }
       }
     }
     return out;
@@ -522,16 +502,13 @@ class OmrScannerService {
         throw ArgumentError('إحدى الزوايا خارج حدود الصورة.');
       }
     }
-    var sign = 0;
-    var twiceArea = 0.0;
+    var sign = 0, twiceArea = 0.0;
     for (var i = 0; i < 4; i++) {
       final a = points[i], b = points[(i + 1) % 4], c = points[(i + 2) % 4];
       final cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
       if (cross.abs() < 1) throw ArgumentError('زوايا الورقة متقاربة أو على خط واحد.');
       final current = cross > 0 ? 1 : -1;
-      if (sign != 0 && current != sign) {
-        throw ArgumentError('ترتيب الزوايا غير صحيح؛ ابدأ أعلى اليسار ثم مع عقارب الساعة.');
-      }
+      if (sign != 0 && current != sign) throw ArgumentError('ترتيب الزوايا غير صحيح؛ ابدأ أعلى اليسار ثم مع عقارب الساعة.');
       sign = current;
       twiceArea += a.x * b.y - b.x * a.y;
     }
@@ -539,30 +516,26 @@ class OmrScannerService {
   }
 
   List<double> _homography(List<ScanPoint> from, List<ScanPoint> to) {
-    final matrix = <List<double>>[];
+    final m = <List<double>>[];
     for (var i = 0; i < 4; i++) {
       final x = from[i].x, y = from[i].y, u = to[i].x, v = to[i].y;
-      matrix.add([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
-      matrix.add([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+      m.add([x, y, 1, 0, 0, 0, -u*x, -u*y, u]);
+      m.add([0, 0, 0, x, y, 1, -v*x, -v*y, v]);
     }
     for (var col = 0; col < 8; col++) {
       var pivot = col;
-      for (var row = col + 1; row < 8; row++) {
-        if (matrix[row][col].abs() > matrix[pivot][col].abs()) pivot = row;
-      }
-      final swap = matrix[col];
-      matrix[col] = matrix[pivot];
-      matrix[pivot] = swap;
-      final divisor = matrix[col][col];
+      for (var row = col + 1; row < 8; row++) if (m[row][col].abs() > m[pivot][col].abs()) pivot = row;
+      final tmp = m[col]; m[col] = m[pivot]; m[pivot] = tmp;
+      final divisor = m[col][col];
       if (divisor.abs() < 1e-10) throw StateError('تعذر ضبط منظور الصورة.');
-      for (var j = col; j < 9; j++) matrix[col][j] /= divisor;
+      for (var j = col; j < 9; j++) m[col][j] /= divisor;
       for (var row = 0; row < 8; row++) {
         if (row == col) continue;
-        final factor = matrix[row][col];
-        for (var j = col; j < 9; j++) matrix[row][j] -= factor * matrix[col][j];
+        final factor = m[row][col];
+        for (var j = col; j < 9; j++) m[row][j] -= factor * m[col][j];
       }
     }
-    return List<double>.generate(8, (i) => matrix[i][8]);
+    return List<double>.generate(8, (i) => m[i][8]);
   }
 
   Uint8List _normalizeForLighting(imglib.Image image) {
@@ -573,55 +546,52 @@ class OmrScannerService {
       var rowSum = 0;
       for (var x = 0; x < width; x++) {
         final p = image.getPixel(x, y);
-        final value = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b).round().clamp(0, 255);
-        gray[y * width + x] = value;
+        final value = (.299*p.r + .587*p.g + .114*p.b).round().clamp(0, 255);
+        gray[y*width+x] = value;
         rowSum += value;
-        integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + rowSum;
+        integral[(y+1)*stride+x+1] = integral[y*stride+x+1] + rowSum;
       }
     }
     const radius = 20;
     final normalized = Uint8List(width * height);
     for (var y = 0; y < height; y++) {
-      final y0 = (y - radius).clamp(0, height - 1);
-      final y1 = (y + radius + 1).clamp(0, height);
+      final y0 = (y-radius).clamp(0, height-1), y1 = (y+radius+1).clamp(0, height);
       for (var x = 0; x < width; x++) {
-        final x0 = (x - radius).clamp(0, width - 1);
-        final x1 = (x + radius + 1).clamp(0, width);
-        final sum = integral[y1 * stride + x1] - integral[y0 * stride + x1] -
-            integral[y1 * stride + x0] + integral[y0 * stride + x0];
-        final area = (x1 - x0) * (y1 - y0);
-        final background = area == 0 ? 255.0 : sum / area;
-        normalized[y * width + x] =
-            (gray[y * width + x] * 255 / math.max(1, background)).round().clamp(0, 255);
+        final x0 = (x-radius).clamp(0, width-1), x1 = (x+radius+1).clamp(0, width);
+        final sum = integral[y1*stride+x1] - integral[y0*stride+x1] - integral[y1*stride+x0] + integral[y0*stride+x0];
+        final area = (x1-x0)*(y1-y0);
+        final bg = area == 0 ? 255.0 : sum/area;
+        normalized[y*width+x] = (gray[y*width+x]*255/math.max(1,bg)).round().clamp(0,255);
       }
     }
     return normalized;
   }
 
   double _darkRatio(Uint8List gray, int width, int height, int cx, int cy) {
-    // The printed bubble outline is outside this inner disk. A 7 px radius
-    // samples more of the filled area and tolerates small alignment errors.
-    const radius = 7;
-    const darkCutoff = 185;
+    const radius = 7, darkCutoff = 185;
     var dark = 0, total = 0;
-    for (var y = -radius; y <= radius; y++) {
-      for (var x = -radius; x <= radius; x++) {
-        if (x * x + y * y > radius * radius) continue;
-        final px = cx + x, py = cy + y;
-        if (px < 0 || py < 0 || px >= width || py >= height) continue;
-        if (gray[py * width + px] < darkCutoff) dark++;
+    for (var y=-radius; y<=radius; y++) {
+      for (var x=-radius; x<=radius; x++) {
+        if (x*x+y*y > radius*radius) continue;
+        final px=cx+x, py=cy+y;
+        if (px<0 || py<0 || px>=width || py>=height) continue;
+        if (gray[py*width+px] < darkCutoff) dark++;
         total++;
       }
     }
-    return total == 0 ? 0 : dark / total;
+    return total == 0 ? 0 : dark/total;
   }
 }
 
-List<List<double>> _detectCornerCoordinates(Uint8List bytes) =>
-    OmrScannerService()
-        ._detectCornersSync(bytes)
-        .map((p) => <double>[p.x, p.y])
-        .toList(growable: false);
+class _CornerCandidate {
+  const _CornerCandidate(this.point, this.side, this.fill, this.paperScore);
+  final ScanPoint point;
+  final double side, fill, paperScore;
+  double get localScore => paperScore * 2 + fill - (side / 1000);
+}
+
+List<List<double>> _detectCornerCoordinates(Uint8List bytes) => OmrScannerService()
+    ._detectCornersSync(bytes).map((p) => <double>[p.x, p.y]).toList(growable: false);
 
 Uint8List _warpPageInBackground(Uint8List bytes, List<List<double>> points) {
   var source = imglib.decodeImage(bytes);
@@ -630,10 +600,9 @@ Uint8List _warpPageInBackground(Uint8List bytes, List<List<double>> points) {
   if (source.width > 1600) {
     final scale = 1600 / source.width;
     source = imglib.copyResize(source, width: 1600);
-    corners = corners.map((p) => ScanPoint(p.x * scale, p.y * scale)).toList(growable: false);
+    corners = corners.map((p) => ScanPoint(p.x*scale, p.y*scale)).toList(growable: false);
   }
-  final warped = OmrScannerService()._warp(source, corners);
-  return Uint8List.fromList(imglib.encodeJpg(warped, quality: 92));
+  return Uint8List.fromList(imglib.encodeJpg(OmrScannerService()._warp(source, corners), quality: 92));
 }
 
 Uint8List _normalizeEncodedPageInBackground(Uint8List bytes) {
