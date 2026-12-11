@@ -350,6 +350,13 @@ class OmrScannerService {
       for (final candidate in exam.variants) {
         if (candidate.code == code) variant = candidate;
       }
+      if (variant == null && code != null && code.length > 1) {
+        // Some OCR engines append one stray final digit. Remove it only when
+        // the remaining code is an exact, unique registered model code.
+        final trimmed = code.substring(0, code.length - 1);
+        final exact = exam.variants.where((v) => v.code == trimmed).toList();
+        if (exact.length == 1) variant = exact.single;
+      }
       if (variant == null) {
         throw StateError('كود النموذج غير مؤكد أو غير مطابق لنموذج مسجل: $code. لم يتم اعتماد الدرجة حفاظاً على صحة التصحيح.');
       }
