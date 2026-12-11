@@ -293,6 +293,37 @@ void main() {
     }
   });
 
+  test('maps each shuffled true/false label back to its original answer', () async {
+    final base = Exam(
+      id: 'tf-order-regression', title: 'اختبار صح وخطأ', subject: 'العلوم',
+      questionCount: 3, optionCount: 4, answerKey: const [0, 0, 1],
+      questionTypes: const ['tf', 'tf', 'tf'],
+    );
+    final variant = ExamVariant(
+      code: 'Q1234-001', questionOrder: const [0, 1, 2],
+      optionOrder: const [[0, 1], [1, 0], [0, 1]],
+    ).withAnswerKey(base.answerKey);
+    final exam = base.copyWith(variants: [variant]);
+    final image = blankSheet();
+    final layout = base;
+    for (var displayedQ = 0; displayedQ < 3; displayedQ++) {
+      final originalQ = variant.questionOrder[displayedQ];
+      final correctOriginal = base.answerKey[originalQ]!;
+      final displayedOption = variant.optionOrder[originalQ].indexOf(correctOriginal);
+      shade(image, layout, displayedQ, displayedOption);
+    }
+    final reader = OmrScannerService(
+      identityReader: (_) async => ('', ''),
+      variantCodeReader: (_) async => variant.code,
+    );
+    final result = await reader.scan(
+      imageBytes: imglib.encodePng(image), corners: corners(), exam: exam,
+    );
+    expect(result.answers, base.answerKey);
+    expect(result.variantAnswerKey, [0, 1, 1]);
+    expect(result.ambiguousQuestions, isEmpty);
+    expect(result.blankQuestions, isEmpty);
+  });
   test('stores a distinct transformed answer key for each generated variant', () {
     final base = makeExam();
     final variants = ExamVariantFactory.generate(
