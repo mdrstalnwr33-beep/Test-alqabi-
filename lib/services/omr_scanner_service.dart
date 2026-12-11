@@ -431,20 +431,6 @@ class OmrScannerService {
     );
   }
 
-  int _editDistanceAtMostOne(String a, String b) {
-    if ((a.length - b.length).abs() > 1) return 2;
-    var i = 0, j = 0, edits = 0;
-    while (i < a.length && j < b.length) {
-      if (a[i] == b[j]) { i++; j++; continue; }
-      if (++edits > 1) return edits;
-      if (a.length == b.length) { i++; j++; }
-      else if (a.length > b.length) { i++; }
-      else { j++; }
-    }
-    if (i < a.length || j < b.length) edits++;
-    return edits;
-  }
-
   Future<String> _readVariantCode(imglib.Image warped, {List<String> allowedCodes = const []}) async {
     // A wrong variant code silently changes the displayed صح/خطأ order.
     // Require agreement between the large code box and the repeated footer.
@@ -502,44 +488,6 @@ class OmrScannerService {
   String _restoreCodeDash(String compact) {
     final dash = compact.indexOf('Q') + 5;
     return '${compact.substring(0, dash)}-${compact.substring(dash)}';
-  }
-
-  String? _closestRegisteredCode(String text, List<String> allowedCodes) {
-    if (text.isEmpty || allowedCodes.isEmpty) return null;
-    String compact(String value) => value.toUpperCase().replaceAll('-', '');
-    var bestDistance = 3;
-    String? best;
-    for (final code in allowedCodes) {
-      final expected = compact(code);
-      for (var start = 0; start < text.length; start++) {
-        for (var length = expected.length - 2; length <= expected.length + 2; length++) {
-          if (length < 1 || start + length > text.length) continue;
-          final distance = _editDistance(expected, text.substring(start, start + length));
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            best = code;
-          } else if (distance == bestDistance && best != null && best != code) {
-            best = null;
-          }
-        }
-      }
-    }
-    return bestDistance <= 2 ? best : null;
-  }
-
-  int _editDistance(String a, String b) {
-    final row = List<int>.generate(b.length + 1, (i) => i);
-    for (var i = 1; i <= a.length; i++) {
-      var diagonal = row[0];
-      row[0] = i;
-      for (var j = 1; j <= b.length; j++) {
-        final above = row[j];
-        final replacement = diagonal + (a[i - 1] == b[j - 1] ? 0 : 1);
-        row[j] = math.min(replacement, math.min(above + 1, row[j - 1] + 1));
-        diagonal = above;
-      }
-    }
-    return row[b.length];
   }
 
   Future<(String, String)> _readStudentIdentity(imglib.Image warped) async {
