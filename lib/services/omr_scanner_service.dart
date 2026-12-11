@@ -28,6 +28,7 @@ class OmrReadout {
     this.optionDisplayIndex = const [],
     this.questionOrder = const [],
     this.variantAnswerKey = const [],
+    this.displayedAnswers = const [],
     this.warpedImageBytes,
     this.displayedMarkedOptions = const [],
   });
@@ -42,6 +43,12 @@ class OmrReadout {
   final List<List<int>> optionDisplayIndex;
   final List<int> questionOrder;
   final List<int?> variantAnswerKey;
+  /// Answers exactly as read on the printed sheet, before variant remapping.
+  final List<int?> displayedAnswers;
+  /// Score is always calculated against the answer key in the same displayed order.
+  int get correctCount => List<int>.generate(displayedAnswers.length, (q) => q)
+      .where((q) => q < variantAnswerKey.length && displayedAnswers[q] != null &&
+          displayedAnswers[q] == variantAnswerKey[q]).length;
   final Uint8List? warpedImageBytes;
   final List<List<int>> displayedMarkedOptions;
 
@@ -316,6 +323,9 @@ class OmrScannerService {
     required Exam exam,
     String? variantCodeOverride,
   }) async {
+    if (!exam.hasAnswerKey) {
+      throw StateError('مفتاح الإجابة غير مكتمل أو غير محفوظ لهذا الاختبار. لا يمكن تصحيح الورقة بأمان.');
+    }
     final bytes = Uint8List.fromList(imageBytes);
     final source = imglib.decodeImage(bytes);
     if (source == null) throw StateError('تعذر قراءة الصورة.');
@@ -435,6 +445,7 @@ class OmrScannerService {
       variantAnswerKey: variant == null
           ? List<int?>.from(exam.answerKey)
           : variant.getAnswerKey(exam.answerKey),
+      displayedAnswers: List<int?>.from(displayedAnswers),
       warpedImageBytes: Uint8List.fromList(imglib.encodeJpg(warped, quality: 92)),
       displayedMarkedOptions: markedForReview,
     );
