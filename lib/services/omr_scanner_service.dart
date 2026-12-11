@@ -351,13 +351,7 @@ class OmrScannerService {
         if (candidate.code == code) variant = candidate;
       }
       if (variant == null) {
-        // Allow one OCR character error only if it resolves to exactly one
-        // registered code. Never trim arbitrary suffixes or guess between forms.
-        final matches = exam.variants.where((v) => _editDistanceAtMostOne(v.code, code!) == 1).toList();
-        if (matches.length == 1) variant = matches.single;
-      }
-      if (variant == null) {
-        throw StateError('كود النموذج غير مطابق لنموذج مسجل: $code. لم يتم اعتماد الدرجة.');
+        throw StateError('كود النموذج غير مؤكد أو غير مطابق لنموذج مسجل: $code. لم يتم اعتماد الدرجة حفاظاً على صحة التصحيح.');
       }
       code = variant.code;
     } else if (code.isNotEmpty && code != 'BASE') {
@@ -452,53 +446,51 @@ class OmrScannerService {
   }
 
   Future<String> _readVariantCode(imglib.Image warped, {List<String> allowedCodes = const []}) async {
-    // New sheets print a large code in the top-right box beside the name.
-    // Keep the old footer crops as a compatibility fallback for old sheets.
-    final crops = <imglib.Image>[];
-    for (final rect in const [
+    // A wrong variant code silently changes the displayed صح/خطأ order.
+    // Require agreement between the large code box and the repeated footer.
+    final regions = <(int, int, int, int)>[
       (800, 330, 380, 130),
-      (760, 315, 420, 170),
-      (0, 330, 1190, 130),
-      (0, 1450, 760, 230),
       (20, 1500, 660, 165),
-      (25, 1540, 560, 130),
-    ]) {
-      final (left, top, width, height) = rect;
-      if (warped.width < left + width || warped.height < top + height) continue;
-      crops.add(imglib.grayscale(imglib.copyCrop(warped, x: left, y: top, width: width, height: height)));
-    }
+    ];
     final dir = await Directory.systemTemp.createTemp('alqadi_variant_');
     try {
-      var pass = 0;
-      for (final crop in crops) {
-        for (final threshold in <int?>[null, 170, 205]) {
-          final processed = imglib.copyResize(crop, width: crop.width * 4, height: crop.height * 4);
-          imglib.contrast(processed, contrast: 170);
-          if (threshold != null) imglib.adjustColor(processed, gamma: 1.0, contrast: 1.0);
-          final file = File('${dir.path}/code_${pass++}.png');
-          await file.writeAsBytes(imglib.encodePng(processed), flush: true);
-          for (final mode in ['7', '6', '11', '13']) {
-            final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
-              language: 'eng', engine: OCREngine.tesseract,
-              options: {'tessedit_pageseg_mode': mode,
-                'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:'},
-            ));
-            if (raw.toUpperCase().contains('BASE')) return 'BASE';
-            final text = _normalizeCodeText(raw);
-            if (text.contains('BA5E')) return 'BASE';
-            final match = RegExp(r'Q[A-Z0-9]{4}[0-9]{2,3}').firstMatch(text);
-            if (match != null) return _restoreCodeDash(match.group(0)!);
-            final fuzzy = _closestRegisteredCode(text, allowedCodes);
-            if (fuzzy != null) return fuzzy;
+      final regionCodes = <String>[];
+      for (var regionIndex = 0; regionIndex < regions.length; regionIndex++) {
+        final (left, top, width, height) = regions[regionIndex];
+        if (warped.width < left + width || warped.height < top + height) return '';
+        final crop = imglib.grayscale(imglib.copyCrop(warped, x: left, y: top, width: width, height: height));
+        final processed = imglib.copyResize(crop, width: crop.width * 4, height: crop.height * 4);
+        imglib.contrast(processed, contrast: 170);
+        final file = File('${dir.path}/code_$regionIndex.png');
+        await file.writeAsBytes(imglib.encodePng(processed), flush: true);
+        final votes = <String, int>{};
+        for (final mode in ['7', '6', '11']) {
+          final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
+            language: 'eng', engine: OCREngine.tesseract,
+            options: {'tessedit_pageseg_mode': mode, 'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:'},
+          ));
+          final upper = raw.toUpperCase();
+          if (upper.contains('BASE') || upper.contains('BA5E')) {
+            votes['BASE'] = (votes['BASE'] ?? 0) + 1;
+            continue;
+          }
+          final normalized = _normalizeCodeText(raw);
+          final match = RegExp(r'Q[A-Z0-9]{4}[0-9]{2,3}').firstMatch(normalized);
+          if (match != null) {
+            final code = _restoreCodeDash(match.group(0)!);
+            if (allowedCodes.isEmpty || allowedCodes.contains(code)) votes[code] = (votes[code] ?? 0) + 1;
           }
         }
+        if (votes.isEmpty) return '';
+        final ranked = votes.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        if (ranked.first.value < 2 || (ranked.length > 1 && ranked[0].value == ranked[1].value)) return '';
+        regionCodes.add(ranked.first.key);
       }
-      return '';
+      return regionCodes.length == 2 && regionCodes[0] == regionCodes[1] ? regionCodes[0] : '';
     } finally {
       if (await dir.exists()) await dir.delete(recursive: true);
     }
   }
-
   String _normalizeCodeText(String raw) => raw.toUpperCase()
       .replaceAll('O', '0')
       .replaceAll('I', '1')
