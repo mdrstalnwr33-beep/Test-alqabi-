@@ -150,6 +150,21 @@ void main() {
     expect(result.blankQuestions, isEmpty);
   });
 
+  test('detects a faint corner marker without mistaking a filled bubble for a corner', () async {
+    final image = blankSheet();
+    final black = imglib.ColorRgb8(0, 0, 0);
+    imglib.fillRect(image, x1: 15, y1: 17, x2: 28, y2: 30, color: black);
+    imglib.fillRect(image, x1: 566, y1: 17, x2: 579, y2: 30, color: black);
+    imglib.fillRect(image, x1: 566, y1: 796, x2: 579, y2: 809, color: black);
+    imglib.fillRect(image, x1: 15, y1: 796, x2: 28, y2: 809,
+        color: imglib.ColorRgb8(150, 135, 130));
+    shade(image, makeExam(), 0, 0);
+    final detected = await OmrScannerService().detectCorners(imglib.encodePng(image));
+    expect(detected, hasLength(4));
+    expect(detected[3].x, closeTo(22, 2));
+    expect(detected[3].y, closeTo(803, 2));
+  });
+
   test('reads a black-pen mark and preserves a blank answer', () async {
     final exam = makeExam();
     final image = blankSheet();
