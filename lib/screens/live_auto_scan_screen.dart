@@ -93,21 +93,24 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   }
 
   Future<OmrReadout> _readCapturedPhoto(XFile photo, {String? variantCodeOverride}) async {
-    final bytes = await photo.readAsBytes();
-    // The still photo can have a different crop, orientation, or resolution
-    // from the preview YUV stream. Reusing preview coordinates in that case
-    // shifts every bubble and produces a plausible-looking but wrong grade.
-    // Always detect the markers on the exact still image. The camera may
-    // crop or rotate the still differently from the live preview.
-    final stillCorners = await _scanner.detectCorners(bytes);
-    return _scanner.scan(
-      imageBytes: bytes,
-      corners: stillCorners,
-      exam: widget.exam,
-      variantCodeOverride: variantCodeOverride,
-    ).timeout(
+    // Apply one deadline to file reading, corner detection and OMR/OCR work;
+    // previously the 25-second limit covered only the final scan stage.
+    return (() async {
+      final bytes = await photo.readAsBytes();
+      // The still photo can have a different crop, orientation, or resolution
+      // from the preview YUV stream. Reusing preview coordinates in that case
+      // shifts every bubble and produces a plausible-looking but wrong grade.
+      // Always detect the markers on the exact still image.
+      final stillCorners = await _scanner.detectCorners(bytes);
+      return _scanner.scan(
+        imageBytes: bytes,
+        corners: stillCorners,
+        exam: widget.exam,
+        variantCodeOverride: variantCodeOverride,
+      );
+    })().timeout(
       const Duration(seconds: 25),
-      onTimeout: () => throw TimeoutException('انتهت مهلة قراءة الورقة.'),
+      onTimeout: () => throw TimeoutException('انتهت مهلة قراءة الورقة خلال 25 ثانية. احتُفظ بالصورة ولم تُعتمد درجة.'),
     );
   }
 
@@ -384,7 +387,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
         ],
       )),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5), child: Text(
-        'الطالب: ${r.studentName.isEmpty ? "غير مقروء" : r.studentName}  |  النموذج: ${r.variantCode}\\nالصحيح: $correct من ${widget.exam.questionCount}  |  الفارغ: ${r.blankQuestions.length}  |  المكرر: ${r.ambiguousQuestions.length}',
+        'الطالب: ${r.studentName.isEmpty ? "غير مقروء" : r.studentName}  |  النموذج: ${r.variantCode}\nالصحيح: $correct من ${widget.exam.questionCount}  |  الفارغ: ${r.blankQuestions.length}  |  المكرر: ${r.ambiguousQuestions.length}',
         textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
       Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 12), child: Row(children: [
         Expanded(child: OutlinedButton.icon(onPressed: _retry, icon: const Icon(Icons.refresh), label: const Text('إعادة التصوير'))),
