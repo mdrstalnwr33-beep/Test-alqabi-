@@ -107,14 +107,21 @@ class OmrScannerService {
     final queue = <int>[];
     final candidates = <_CornerCandidate>[];
 
-    // A single hard threshold was missing black markers in shadowed photos.
-    // Use a permissive dark threshold, then reject non-square/low-solidity
-    // components and require the four candidates to form one A4-like quad.
+    // Detect markers by contrast against their LOCAL paper, not an absolute
+    // gray cutoff. This keeps pale markers visible under uneven exposure.
+    final luma = Float64List(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        luma[y * w + x] = _gray(small, x, y);
+      }
+    }
+    final localPaper = _boxBlur(luma, w, h, math.max(8, (w * .045).round()));
+
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         final start = y * w + x;
         if (seen[start] != 0) continue;
-        if (_gray(small, x, y) > 112) {
+        if (_relativeDarkness(luma[start], localPaper[start]) < .26) {
           seen[start] = 1;
           continue;
         }
@@ -132,7 +139,7 @@ class OmrScannerService {
               final ni = ny * w + nx;
               if (seen[ni] != 0) continue;
               seen[ni] = 1;
-              if (_gray(small, nx, ny) <= 112) queue.add(ni);
+              if (_relativeDarkness(luma[ni], localPaper[ni]) >= .26) queue.add(ni);
             }
           }
         }
@@ -141,7 +148,7 @@ class OmrScannerService {
         final area = bw * bh;
         final fill = queue.length / area;
         if (bw >= 5 && bh >= 5 && bw <= w * .035 && bh <= w * .035 &&
-            ratio >= .72 && ratio <= 1.38 && fill >= .52 && queue.length >= 18) {
+            ratio >= .72 && ratio <= 1.38 && fill >= .82 && queue.length >= 18) {
           final point = ScanPoint((minX + maxX) / 2, (minY + maxY) / 2);
           final side = (bw + bh) / 2;
           // The printed calibration marker is square, solid and has paper
@@ -196,6 +203,40 @@ class OmrScannerService {
     return bestQuad
         .map((p) => ScanPoint(p.x / scale, p.y / scale))
         .toList(growable: false);
+  }
+
+  double _relativeDarkness(double pixel, double paper) {
+    if (paper < 35) return 0;
+    return ((paper - pixel) / paper).clamp(0.0, 1.0);
+  }
+
+  /// Local mean illumination using an integral image (O(width * height)).
+  /// A broad window estimates the paper level around each printed marker.
+  Float64List _boxBlur(Float64List source, int width, int height, int radius) {
+    final stride = width + 1;
+    final integral = Float64List((width + 1) * (height + 1));
+    for (var y = 0; y < height; y++) {
+      var rowSum = 0.0;
+      for (var x = 0; x < width; x++) {
+        rowSum += source[y * width + x];
+        integral[(y + 1) * stride + x + 1] =
+            integral[y * stride + x + 1] + rowSum;
+      }
+    }
+    final result = Float64List(width * height);
+    for (var y = 0; y < height; y++) {
+      final y0 = math.max(0, y - radius), y1 = math.min(height - 1, y + radius);
+      for (var x = 0; x < width; x++) {
+        final x0 = math.max(0, x - radius), x1 = math.min(width - 1, x + radius);
+        final sum = integral[(y1 + 1) * stride + x1 + 1]
+            - integral[y0 * stride + x1 + 1]
+            - integral[(y1 + 1) * stride + x0]
+            + integral[y0 * stride + x0];
+        result[y * width + x] =
+            sum / ((x1 - x0 + 1) * (y1 - y0 + 1));
+      }
+    }
+    return result;
   }
 
   double _gray(imglib.Image image, int x, int y) {
