@@ -253,6 +253,14 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
     for (var q = 0; q < r.displayedMarkedOptions.length; q++) {
       final selected = r.displayedMarkedOptions[q];
       final key = q < r.variantAnswerKey.length ? r.variantAnswerKey[q] : null;
+      // A question flagged ambiguous/duplicate must never be painted green,
+      // even when one strong mark happens to match the key. The score treats
+      // every ambiguous answer as zero, so the overlay must show the same rule.
+      final originalQuestion = q < r.questionOrder.length ? r.questionOrder[q] : q;
+      final printedNumber = originalQuestion < r.questionNumbers.length
+          ? r.questionNumbers[originalQuestion]
+          : q + 1;
+      final isAmbiguous = r.ambiguousQuestions.contains(printedNumber);
       if (selected.isEmpty) {
         // An unanswered question is still an incorrect response: mark the
         // expected bubble red so blank answers are visible on the reviewed sheet.
@@ -264,7 +272,7 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
       } else {
         for (final option in selected) {
           final p = OmrSheetService.positionFor(layout, q, option);
-          result.add(_BubbleMark(p.x, p.y, selected.length == 1 && option == key ? Colors.green : Colors.red));
+          result.add(_BubbleMark(p.x, p.y, !isAmbiguous && selected.length == 1 && option == key ? Colors.green : Colors.red));
         }
       }
     }
