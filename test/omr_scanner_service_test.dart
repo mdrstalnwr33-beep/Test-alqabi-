@@ -242,6 +242,7 @@ void main() {
 
     expect(result.answers, exam.answerKey);
     expect(result.variantCode, 'BASE');
+    expect(result.correctCount, exam.questionCount);
   });
 
   test('maps a shuffled variant correctly when OCR appends one extra code digit', () async {
@@ -321,6 +322,8 @@ void main() {
     );
     expect(result.answers, base.answerKey);
     expect(result.variantAnswerKey, [0, 1, 1]);
+    expect(result.displayedAnswers, [0, 1, 1]);
+    expect(result.correctCount, 3);
     expect(result.ambiguousQuestions, isEmpty);
     expect(result.blankQuestions, isEmpty);
   });
