@@ -331,14 +331,16 @@ class OmrScannerService {
 
   Future<OmrReadout> _readWarped(imglib.Image warped, Exam exam,
       {String? variantCodeOverride}) async {
-    final identity = await (_identityReader?.call(warped) ?? _readStudentIdentity(warped));
-    var code = variantCodeOverride?.trim().toUpperCase();
-    if (code == null || code.isEmpty) {
-      code = await (_variantCodeReader?.call(warped) ?? _readVariantCode(
-        warped,
-        allowedCodes: exam.variants.map((v) => v.code).toList(growable: false),
-      ));
-    }
+    // Name OCR and model-code OCR read separate printed regions; run them
+    // concurrently so the slower OCR task does not block the other.
+    final identityFuture = _identityReader?.call(warped) ?? _readStudentIdentity(warped);
+    final allowedCodes = exam.variants.map((v) => v.code).toList(growable: false);
+    final codeFuture = variantCodeOverride?.trim().isNotEmpty == true
+        ? Future<String>.value(variantCodeOverride!.trim().toUpperCase())
+        : (_variantCodeReader?.call(warped) ??
+            _readVariantCode(warped, allowedCodes: allowedCodes));
+    final identity = await identityFuture;
+    var code = await codeFuture;
 
     ExamVariant? variant;
     if (code == 'BASE') {
@@ -439,28 +441,69 @@ class OmrScannerService {
   }
 
   Future<String> _readVariantCode(imglib.Image warped, {List<String> allowedCodes = const []}) async {
-    // A wrong variant code silently changes the displayed صح/خطأ order.
-    // Require agreement between the large code box and the repeated footer.
+    // First try one OCR pass per independent region. A result is accepted only
+    // when BOTH printed copies independently match the same registered code.
+    // Any uncertainty falls back to the original three-mode voting path.
     final regions = <(int, int, int, int)>[
       (800, 330, 380, 130),
       (20, 1500, 660, 165),
     ];
     final dir = await Directory.systemTemp.createTemp('alqadi_variant_');
     try {
-      final regionCodes = <String>[];
+      final preparedFiles = <File>[];
       for (var regionIndex = 0; regionIndex < regions.length; regionIndex++) {
         final (left, top, width, height) = regions[regionIndex];
         if (warped.width < left + width || warped.height < top + height) return '';
-        final crop = imglib.grayscale(imglib.copyCrop(warped, x: left, y: top, width: width, height: height));
-        final processed = imglib.copyResize(crop, width: crop.width * 4, height: crop.height * 4);
+        final crop = imglib.grayscale(imglib.copyCrop(warped,
+            x: left, y: top, width: width, height: height));
+        final processed = imglib.copyResize(crop,
+            width: crop.width * 4, height: crop.height * 4);
         imglib.contrast(processed, contrast: 170);
         final file = File('${dir.path}/code_$regionIndex.png');
         await file.writeAsBytes(imglib.encodePng(processed), flush: true);
+        preparedFiles.add(file);
+      }
+
+      final quickCodes = <String>[];
+      for (final file in preparedFiles) {
+        final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
+          language: 'eng', engine: OCREngine.tesseract,
+          options: {
+            'tessedit_pageseg_mode': '7',
+            'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:',
+          },
+        ));
+        final upper = raw.toUpperCase();
+        if (upper.contains('BASE') || upper.contains('BA5E')) {
+          quickCodes.add('BASE');
+          continue;
+        }
+        final normalized = _normalizeCodeText(raw);
+        final match = RegExp(r'Q[A-Z0-9]{4}[0-9]{2,3}').firstMatch(normalized);
+        if (match == null) {
+          quickCodes.add('');
+          continue;
+        }
+        final found = _restoreCodeDash(match.group(0)!);
+        quickCodes.add(allowedCodes.isEmpty || allowedCodes.contains(found) ? found : '');
+      }
+      if (quickCodes.length == 2 && quickCodes[0].isNotEmpty &&
+          quickCodes[0] == quickCodes[1]) {
+        return quickCodes[0];
+      }
+
+      // Conservative fallback: preserve the established multi-mode consensus.
+      final regionCodes = <String>[];
+      for (var regionIndex = 0; regionIndex < regions.length; regionIndex++) {
+        final file = preparedFiles[regionIndex];
         final votes = <String, int>{};
         for (final mode in ['7', '6', '11']) {
           final raw = await TesseractOcr.extractText(file.path, config: OCRConfig(
             language: 'eng', engine: OCREngine.tesseract,
-            options: {'tessedit_pageseg_mode': mode, 'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:'},
+            options: {
+              'tessedit_pageseg_mode': mode,
+              'tessedit_char_whitelist': 'QABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:',
+            },
           ));
           final upper = raw.toUpperCase();
           if (upper.contains('BASE') || upper.contains('BA5E')) {
@@ -470,20 +513,29 @@ class OmrScannerService {
           final normalized = _normalizeCodeText(raw);
           final match = RegExp(r'Q[A-Z0-9]{4}[0-9]{2,3}').firstMatch(normalized);
           if (match != null) {
-            final code = _restoreCodeDash(match.group(0)!);
-            if (allowedCodes.isEmpty || allowedCodes.contains(code)) votes[code] = (votes[code] ?? 0) + 1;
+            final found = _restoreCodeDash(match.group(0)!);
+            if (allowedCodes.isEmpty || allowedCodes.contains(found)) {
+              votes[found] = (votes[found] ?? 0) + 1;
+            }
           }
         }
         if (votes.isEmpty) return '';
-        final ranked = votes.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-        if (ranked.first.value < 2 || (ranked.length > 1 && ranked[0].value == ranked[1].value)) return '';
+        final ranked = votes.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        if (ranked.first.value < 2 ||
+            (ranked.length > 1 && ranked[0].value == ranked[1].value)) {
+          return '';
+        }
         regionCodes.add(ranked.first.key);
       }
-      return regionCodes.length == 2 && regionCodes[0] == regionCodes[1] ? regionCodes[0] : '';
+      return regionCodes.length == 2 && regionCodes[0] == regionCodes[1]
+          ? regionCodes[0]
+          : '';
     } finally {
       if (await dir.exists()) await dir.delete(recursive: true);
     }
   }
+
   String _normalizeCodeText(String raw) => raw.toUpperCase()
       .replaceAll('O', '0')
       .replaceAll('I', '1')
