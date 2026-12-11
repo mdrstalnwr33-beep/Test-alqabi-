@@ -360,11 +360,9 @@ class _LiveAutoScanScreenState extends State<LiveAutoScanScreen> {
   );
 
   Widget _resultView(OmrReadout r) {
-    final correct = List<int>.generate(r.answers.length, (q) => q)
-        .where((q) => q < widget.exam.answerKey.length &&
-            r.answers[q] != null &&
-            r.answers[q] == widget.exam.answerKey[q])
-        .length;
+    // Use the exact key for the printed variant and the answers in printed order.
+    // This avoids scoring against a differently ordered base key.
+    final correct = r.correctCount;
     return SafeArea(
       top: false,
       bottom: true,
